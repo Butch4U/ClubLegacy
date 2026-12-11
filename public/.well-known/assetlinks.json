@@ -3,10 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.clublegacy.manager",
-      "sha256_cert_fingerprints": [
-        "REPLACE_WITH_GOOGLE_PLAY_APP_SIGNING_SHA256_FINGERPRINT"
-      ]
+      "package_name": "club.legacy.aab",
+      "sha256_cert_fingerprints":
+        ["7D:2A:D3:AA:91:5E:02:32:59:C4:A3:09:7A:F7:B3:A7:8C:7B:24:A5:10:5E:E2:DA:F6:99:4A:43:31:D8:25:BA"]
     }
   }
 ]
