@@ -1,0 +1,571 @@
+import React, { useEffect, useState } from 'react';
+import {
+  addDoc,
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  Bot,
+  CheckCircle2,
+  ExternalLink,
+  Globe,
+  Inbox,
+  Mail,
+  Send,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
+import { db, handleFirestoreError, OperationType, SyncedUserAccount } from '../firebase';
+
+interface SupportChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+interface TicketRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  managerName: string;
+  clubName: string;
+  language: string;
+  category: 'bug' | 'account' | 'gameplay' | 'billing' | 'other';
+  summary: string;
+  details: string;
+  aiDiagnosis?: string;
+  recipientEmail: string;
+  deliveryStatus: 'logged' | 'emailed' | 'mailto_ready';
+  status: 'open' | 'reviewing' | 'resolved';
+  adminNote?: string;
+}
+
+interface SupportDeskModalProps {
+  open: boolean;
+  account: SyncedUserAccount;
+  clubName: string;
+  onClose: () => void;
+}
+
+const DEVELOPER_EMAIL = 'devilz4thewin@gmail.com';
+
+export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
+  open,
+  account,
+  clubName,
+  onClose,
+}) => {
+  const { langCode, language, setLanguage, allLanguages, t } = useLanguage();
+  const [view, setView] = useState<'ai' | 'report' | 'tickets'>('ai');
+  const [messages, setMessages] = useState<SupportChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [thinking, setThinking] = useState(false);
+
+  // Escalation form state (auto-populated by AI when a bug is detected!)
+  const [summary, setSummary] = useState('');
+  const [details, setDetails] = useState('');
+  const [category, setCategory] = useState<'bug' | 'account' | 'gameplay' | 'billing' | 'other'>('bug');
+  const [aiDiagnosis, setAiDiagnosis] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [escalationResult, setEscalationResult] = useState<{
+    deliveryStatus: string;
+    mailtoUrl: string;
+  } | null>(null);
+  const [tickets, setTickets] = useState<TicketRecord[]>([]);
+
+  // Subscribe to player's own tickets (or ALL escalated tickets if signed in as devilz4thewin@gmail.com admin!)
+  useEffect(() => {
+    if (!open || !account.uid || account.uid === 'admin_test_local') return;
+
+    const ticketsQuery = account.isAdmin
+      ? query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(40))
+      : query(
+          collection(db, 'supportTickets'),
+          where('userId', '==', account.uid),
+          limit(25)
+        );
+
+    const unsub = onSnapshot(
+      ticketsQuery,
+      (snap) => {
+        setTickets(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<TicketRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'supportTickets')
+    );
+
+    return unsub;
+  }, [open, account.uid, account.isAdmin]);
+
+  const handleSendAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || thinking) return;
+
+    const nextHistory: SupportChatMessage[] = [...messages, { role: 'user', text }];
+    setMessages(nextHistory);
+    setInput('');
+    setThinking(true);
+
+    try {
+      const resp = await fetch('/api/support/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          languageCode: langCode,
+          languageName: `${language.name} (${language.nativeName})`,
+          clubName,
+          history: messages.slice(-6),
+        }),
+      });
+      const data = await resp.json();
+      const replyText =
+        typeof data.reply === 'string'
+          ? data.reply
+          : data.error || 'Support AI could not respond right now.';
+
+      setMessages((prev) => [...prev, { role: 'assistant', text: replyText }]);
+
+      if (data.shouldEscalate) {
+        if (data.suggestedSummary && !summary) setSummary(data.suggestedSummary);
+        if (!details) setDetails(text);
+        if (data.category) setCategory(data.category);
+        if (data.diagnosis) setAiDiagnosis(data.diagnosis);
+      }
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: `Connection interrupted. You can still share this issue directly with ${DEVELOPER_EMAIL} using the Report tab.`,
+        },
+      ]);
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleEscalateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (summary.trim().length < 3 || details.trim().length < 5 || submitting) return;
+
+    setSubmitting(true);
+    setEscalationResult(null);
+
+    try {
+      const resp = await fetch('/api/support/escalate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          summary: summary.trim(),
+          details: details.trim(),
+          category,
+          userEmail: account.email || 'no-email@clublegacy.app',
+          managerName: account.displayName,
+          clubName: clubName || 'No Club',
+          language: `${language.name} (${langCode})`,
+          aiDiagnosis,
+        }),
+      });
+      const data = await resp.json();
+      const deliveryStatus: 'emailed' | 'mailto_ready' | 'logged' =
+        data.deliveryStatus === 'emailed' ? 'emailed' : 'mailto_ready';
+
+      // Save persistently to Firestore supportTickets when authenticated (shared with devilz4thewin@gmail.com admin inbox!)
+      if (account.uid !== 'admin_test_local') {
+        await addDoc(collection(db, 'supportTickets'), {
+          userId: account.uid,
+          userEmail: (account.email || 'no-email@clublegacy.app').slice(0, 190),
+          managerName: account.displayName.slice(0, 75),
+          clubName: (clubName || 'No Club').slice(0, 75),
+          language: `${language.name} (${langCode})`.slice(0, 38),
+          category,
+          summary: summary.trim().slice(0, 195),
+          details: details.trim().slice(0, 2900),
+          aiDiagnosis: aiDiagnosis.slice(0, 1400),
+          recipientEmail: DEVELOPER_EMAIL,
+          deliveryStatus,
+          status: 'open',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setEscalationResult({
+        deliveryStatus,
+        mailtoUrl:
+          typeof data.mailtoUrl === 'string'
+            ? data.mailtoUrl
+            : `mailto:${DEVELOPER_EMAIL}?subject=${encodeURIComponent(summary.trim())}`,
+      });
+      setSummary('');
+      setDetails('');
+      setAiDiagnosis('');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'supportTickets');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAdminStatusChange = async (ticketId: string, nextStatus: 'reviewing' | 'resolved') => {
+    try {
+      await updateDoc(doc(db, 'supportTickets', ticketId), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `supportTickets/${ticketId}`);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.supportTitle}
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+    >
+      <div className="w-full max-w-3xl h-[92%] max-h-[620px] rounded-xl border border-slate-800 bg-[#131B24] shadow-2xl flex flex-col overflow-hidden">
+        {/* Header with 30-Language Selector */}
+        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
+              <Bot className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display text-xl font-bold text-white leading-none truncate">
+                {t.supportTitle}
+              </h3>
+              <p className="text-[11px] text-slate-400 truncate mt-0.5">{t.supportSubtitle}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="flex items-center gap-1.5 text-xs">
+              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              <select
+                aria-label="Support language"
+                value={langCode}
+                onChange={(e) => setLanguage(e.target.value)}
+                className="bg-[#0B1117] border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 max-w-[140px]"
+              >
+                {allLanguages.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.flag} {l.nativeName}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close AI Support"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-Navigation Tabs */}
+        <div className="px-4 py-2 border-b border-slate-800 bg-[#0E151D] flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setView('ai')}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              view === 'ai' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>AI Assistant ({language.nativeName})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('report')}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              view === 'report' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span>{t.escalateTitle}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('tickets')}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              view === 'tickets' ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            <span>
+              {account.isAdmin ? `Developer Inbox (${tickets.length})` : `My Reports (${tickets.length})`}
+            </span>
+          </button>
+        </div>
+
+        {/* View 1: Multilingual AI Support Chat */}
+        {view === 'ai' && (
+          <div className="flex-1 min-h-0 flex flex-col bg-[#0B1117]">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+              {messages.length === 0 && (
+                <div className="rounded-xl border border-slate-800 bg-[#131B24] p-4 space-y-2">
+                  <div className="text-sm font-semibold text-white">
+                    {language.flag} {t.supportTitle} — {language.nativeName}
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Ask anything about Club Legacy in any of our 30 supported languages. If you encounter a bug or account problem, AI will help diagnose it and share a report directly to{' '}
+                    <strong className="text-emerald-400">{DEVELOPER_EMAIL}</strong>.
+                  </p>
+                </div>
+              )}
+
+              {messages.map((m, idx) => (
+                <div
+                  key={idx}
+                  className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    className={`max-w-[84%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                      m.role === 'user'
+                        ? 'bg-emerald-500 text-slate-950 font-medium'
+                        : 'bg-[#16202C] border border-slate-800 text-slate-100'
+                    }`}
+                  >
+                    {m.text}
+                  </div>
+                </div>
+              ))}
+
+              {thinking && (
+                <div className="text-xs font-mono text-emerald-400 animate-pulse">
+                  AI Support is analyzing in {language.nativeName}...
+                </div>
+              )}
+
+              {summary && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-100">
+                      Issue drafted for <strong>{DEVELOPER_EMAIL}</strong>: &ldquo;{summary}&rdquo;
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setView('report')}
+                    className="px-3 py-1.5 rounded-md bg-amber-400 text-slate-950 text-xs font-semibold shrink-0 hover:bg-amber-300"
+                  >
+                    {t.escalateBtn}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleSendAi}
+              className="p-3 border-t border-slate-800 bg-[#0E151D] flex gap-2 shrink-0"
+            >
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={t.supportInputPlaceholder}
+                maxLength={1200}
+                className="flex-1 px-3 py-2 rounded-lg bg-[#0B1117] border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={thinking || !input.trim()}
+                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{t.send}</span>
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* View 2: Escalate Problem Directly to Developer Email (devilz4thewin@gmail.com) */}
+        {view === 'report' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-[#0B1117]">
+            <form onSubmit={handleEscalateSubmit} className="max-w-xl mx-auto space-y-3">
+              <div className="rounded-lg border border-slate-800 bg-[#131B24] p-3 text-xs text-slate-300 flex items-center justify-between gap-2">
+                <span>
+                  Direct Developer Recipient:{' '}
+                  <strong className="text-emerald-400">{DEVELOPER_EMAIL}</strong>
+                </span>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {language.flag} {language.nativeName}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Issue Summary
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={190}
+                    value={summary}
+                    onChange={(e) => setSummary(e.target.value)}
+                    placeholder="Short description of the problem..."
+                    className="w-full px-3 py-2 rounded-lg bg-[#131B24] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Category</label>
+                  <select
+                    value={category}
+                    onChange={(e) =>
+                      setCategory(e.target.value as 'bug' | 'account' | 'gameplay' | 'billing' | 'other')
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#131B24] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="bug">Bug / Crash</option>
+                    <option value="account">Account / Login</option>
+                    <option value="gameplay">Match / Gameplay</option>
+                    <option value="billing">Rewards / Video</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Detailed Description
+                </label>
+                <textarea
+                  required
+                  minLength={5}
+                  maxLength={2800}
+                  rows={4}
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder="Describe what happened and how to reproduce it..."
+                  className="w-full px-3 py-2 rounded-lg bg-[#131B24] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500 resize-none"
+                />
+              </div>
+
+              {aiDiagnosis && (
+                <div className="rounded-lg border border-slate-800 bg-[#131B24] p-2.5 text-[11px] text-slate-400">
+                  <strong className="text-emerald-400">AI Triage Note:</strong> {aiDiagnosis}
+                </div>
+              )}
+
+              {escalationResult && (
+                <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {escalationResult.deliveryStatus === 'emailed'
+                        ? `Report emailed directly to ${DEVELOPER_EMAIL} and saved to Support Inbox!`
+                        : `Report logged to Developer Support Inbox (${DEVELOPER_EMAIL})!`}
+                    </span>
+                  </div>
+                  <a
+                    href={escalationResult.mailtoUrl}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500 text-slate-950 text-xs font-semibold hover:bg-emerald-400"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>
+                      {t.openEmailApp} ({DEVELOPER_EMAIL})
+                    </span>
+                  </a>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs font-bold transition-colors"
+              >
+                {submitting ? 'Sending...' : `${t.escalateBtn} (${DEVELOPER_EMAIL})`}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* View 3: Submitted Tickets (Admin devilz4thewin@gmail.com sees ALL players' issues!) */}
+        {view === 'tickets' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-[#0B1117] space-y-2.5">
+            {tickets.length === 0 ? (
+              <div className="text-center py-10 text-xs text-slate-500">
+                No escalated issues yet.
+              </div>
+            ) : (
+              tickets.map((tk) => (
+                <div
+                  key={tk.id}
+                  className="rounded-xl border border-slate-800 bg-[#131B24] p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-white">{tk.summary}</div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase ${
+                        tk.status === 'resolved'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : tk.status === 'reviewing'
+                          ? 'bg-sky-500/15 text-sky-300'
+                          : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {tk.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    {tk.managerName} ({tk.userEmail}) · {tk.clubName} · {tk.language} ·{' '}
+                    {tk.category.toUpperCase()}
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">{tk.details}</p>
+                  {tk.aiDiagnosis && (
+                    <p className="text-[11px] text-emerald-400/90">AI: {tk.aiDiagnosis}</p>
+                  )}
+
+                  {account.isAdmin && tk.status !== 'resolved' && (
+                    <div className="pt-1.5 flex items-center gap-2">
+                      {tk.status === 'open' && (
+                        <button
+                          type="button"
+                          onClick={() => handleAdminStatusChange(tk.id, 'reviewing')}
+                          className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold hover:bg-sky-500/30"
+                        >
+                          Mark Reviewing
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleAdminStatusChange(tk.id, 'resolved')}
+                        className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
+                      >
+                        Mark Resolved
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,239 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, PlayCircle, Radio, X } from 'lucide-react';
+import { ASSETS } from '../data/assets';
+import {
+  detectActiveAdProvider,
+  getAdProviderLabel,
+  RewardedAdProvider,
+  tryShowNativeRewardedAd,
+} from '../services/rewardedAds';
+
+export interface SponsorVideoConfig {
+  partnerLabel: string;
+  title: string;
+  headlineRunning: string;
+  headlineDone: string;
+  descRunning: string;
+  descDone: string;
+  claimLabel: string;
+  image?: string;
+}
+
+interface SponsorVideoModalProps {
+  open: boolean;
+  rewardMode?: string;
+  config?: SponsorVideoConfig;
+  onClose: () => void;
+  onClaimReward: (provider?: RewardedAdProvider) => void;
+}
+
+const DEFAULT_CONFIG: SponsorVideoConfig = {
+  partnerLabel: 'Club Recovery Partner · Sponsored Spot',
+  title: 'Squad Recovery Boost (+5% Stamina)',
+  headlineRunning: 'Hydrate. Recover. Dominate.',
+  headlineDone: 'Recovery Boost Ready',
+  descRunning: 'Watch until the timer finishes to unlock +5% stamina for your entire squad.',
+  descDone: 'Every player in your squad is ready to receive +5% stamina.',
+  claimLabel: 'Claim +5% Squad Stamina',
+  image: ASSETS.campusAerial,
+};
+
+const VIDEO_DURATION_SEC = 5;
+
+export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
+  open,
+  rewardMode = 'stamina',
+  config,
+  onClose,
+  onClaimReward,
+}) => {
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [activeProvider, setActiveProvider] = useState<RewardedAdProvider>('sponsor_preview');
+  const [nativeDismissed, setNativeDismissed] = useState(false);
+  const copy = config ?? DEFAULT_CONFIG;
+
+  useEffect(() => {
+    if (!open) {
+      setElapsedMs(0);
+      setNativeDismissed(false);
+      return;
+    }
+
+    let cancelled = false;
+    let intervalId: number | null = null;
+    const totalMs = VIDEO_DURATION_SEC * 1000;
+    const initialProvider = detectActiveAdProvider();
+    setActiveProvider(initialProvider);
+    setNativeDismissed(false);
+
+    const startFallbackTimer = () => {
+      const start = performance.now();
+      intervalId = window.setInterval(() => {
+        const diff = Math.min(totalMs, performance.now() - start);
+        setElapsedMs(diff);
+        if (diff >= totalMs && intervalId !== null) {
+          window.clearInterval(intervalId);
+          intervalId = null;
+        }
+      }, 50);
+    };
+
+    if (initialProvider !== 'sponsor_preview') {
+      void tryShowNativeRewardedAd(rewardMode).then((result) => {
+        if (cancelled) return;
+        setActiveProvider(result.provider);
+        if (result.handled) {
+          if (result.completed) {
+            setElapsedMs(totalMs);
+          } else {
+            setNativeDismissed(true);
+          }
+        } else {
+          startFallbackTimer();
+        }
+      });
+    } else {
+      startFallbackTimer();
+    }
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+
+    return () => {
+      cancelled = true;
+      if (intervalId !== null) window.clearInterval(intervalId);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [open, rewardMode, onClose]);
+
+  if (!open) return null;
+
+  const totalMs = VIDEO_DURATION_SEC * 1000;
+  const progressPct = Math.min(100, (elapsedMs / totalMs) * 100);
+  const secondsLeft = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+  const finished = elapsedMs >= totalMs && !nativeDismissed;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sponsor-video-title"
+      className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
+    >
+      <div className="w-full max-w-xl max-h-full overflow-y-auto rounded-xl border-2 border-[#0088FF]/60 bg-[#0D1629] shadow-2xl shadow-[#0088FF]/20 my-auto">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[#1B2D52] flex items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-mono text-[#38BDF8]">{copy.partnerLabel}</p>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0088FF]/20 border border-[#0088FF]/40 text-[10px] font-mono text-[#38BDF8]">
+                <Radio className="w-3 h-3" />
+                {getAdProviderLabel(activeProvider)}
+              </span>
+            </div>
+            <h3 id="sponsor-video-title" className="font-display text-2xl font-bold text-white leading-tight mt-0.5">
+              {copy.title}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close video player"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Rewarded Ad / Broadcast Sponsor Video Viewport */}
+        <div className="relative aspect-video bg-[#060B16] overflow-hidden">
+          <img
+            src={copy.image ?? ASSETS.campusAerial}
+            alt="Club matchday partner showcase"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover transition-transform duration-500"
+            style={{ transform: `scale(${1 + progressPct * 0.0008})` }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#060B16] via-[#060B16]/50 to-transparent" />
+
+          <div className="absolute inset-0 p-6 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs font-mono text-slate-200">
+              <span>{getAdProviderLabel(activeProvider)}</span>
+              <span className="tabular-nums">
+                {nativeDismissed
+                  ? 'Dismissed early'
+                  : finished
+                  ? 'Completed'
+                  : `${secondsLeft}s remaining`}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                {finished ? (
+                  <CheckCircle2 className="w-8 h-8 text-[#38BDF8] shrink-0" />
+                ) : (
+                  <PlayCircle className="w-8 h-8 text-[#FF5733] shrink-0" />
+                )}
+                <div>
+                  <div className="font-display text-3xl font-bold text-white leading-none">
+                    {nativeDismissed
+                      ? 'Video Closed Early'
+                      : finished
+                      ? copy.headlineDone
+                      : copy.headlineRunning}
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1">
+                    {nativeDismissed
+                      ? 'Watch the full rewarded video to claim your bonus.'
+                      : finished
+                      ? copy.descDone
+                      : copy.descRunning}
+                  </p>
+                </div>
+              </div>
+
+              {/* Video Progress Bar */}
+              <div className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#0088FF] to-[#FF2800] transition-[width] duration-75"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-5 py-4 border-t border-[#1B2D52] flex items-center justify-between gap-4">
+          <span className="text-xs text-slate-400">
+            {nativeDismissed
+              ? 'No reward granted.'
+              : finished
+              ? 'Reward verified and ready to claim.'
+              : 'Closing early will forfeit this reward.'}
+          </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#1B2D52] text-slate-300 hover:bg-[#1B2D52] transition-colors"
+            >
+              {finished || nativeDismissed ? 'Close' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={!finished}
+              onClick={() => onClaimReward(activeProvider)}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-[#0088FF] to-[#FF2800] text-white hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all whitespace-nowrap"
+            >
+              {finished ? copy.claimLabel : nativeDismissed ? 'Unavailable' : `Wait ${secondsLeft}s...`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

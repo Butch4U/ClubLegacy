@@ -1,0 +1,356 @@
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { ALL_STORE_PACKS, StorePackSku } from '../data/liveOpsCatalog';
+
+export type PlayProductSku = StorePackSku;
+
+const ALL_SKUS: PlayProductSku[] = [
+  'cash_pack_499',
+  'cash_pack_999',
+  'cash_pack_1999',
+  'boost_pack_499',
+  'boost_pack_999',
+  'boost_pack_1999',
+  'scout_pass_499',
+  'scout_pass_999',
+  'scout_pass_1499',
+  'kit_addon_patterns',
+  'kit_addon_metallics',
+  'kit_addon_finishes',
+  'kit_addon_print',
+];
+
+interface DigitalGoodsItemDetails {
+  itemId: string;
+  title: string;
+  price: {
+    currency: string;
+    value: string;
+  };
+  description?: string;
+}
+
+interface DigitalGoodsService {
+  getDetails(itemIds: string[]): Promise<DigitalGoodsItemDetails[]>;
+  consume(purchaseToken: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    getDigitalGoodsService?: (serviceProvider: string) => Promise<DigitalGoodsService>;
+  }
+}
+
+export interface LocalizedPackPrice {
+  sku: PlayProductSku;
+  formattedPrice: string;
+  source: 'google_play_twa' | 'catalog_default';
+}
+
+export interface BillingCheckoutResult {
+  ok: boolean;
+  cancelled?: boolean;
+  provider: 'google_play_twa' | 'paypal' | 'sandbox_preview';
+  verified: boolean;
+  productId: PlayProductSku;
+  cashGranted: number;
+  boostShotsGranted: number;
+  priceEur: string;
+  orderTokenHash: string;
+  captureId?: string;
+  message: string;
+}
+
+export interface PayPalPublicConfig {
+  configured: boolean;
+  clientId: string;
+  env: 'sandbox' | 'live';
+  currency: 'EUR';
+  merchantEmail: string;
+}
+
+export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
+  try {
+    const res = await fetch('/api/billing/paypal/config');
+    if (!res.ok) {
+      return {
+        configured: false,
+        clientId: '',
+        env: 'live',
+        currency: 'EUR',
+        merchantEmail: 'laux89@gmail.com',
+      };
+    }
+    const data = await res.json();
+    return {
+      configured: Boolean(data.configured && data.clientId),
+      clientId: typeof data.clientId === 'string' ? data.clientId : '',
+      env: data.env === 'sandbox' ? 'sandbox' : 'live',
+      currency: 'EUR',
+      merchantEmail:
+        typeof data.merchantEmail === 'string' && data.merchantEmail
+          ? data.merchantEmail
+          : 'laux89@gmail.com',
+    };
+  } catch {
+    return {
+      configured: false,
+      clientId: '',
+      env: 'live',
+      currency: 'EUR',
+      merchantEmail: 'laux89@gmail.com',
+    };
+  }
+}
+
+export async function createPayPalOrder(productId: PlayProductSku): Promise<string> {
+  const res = await fetch('/api/billing/paypal/create-order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ productId }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok || typeof data.orderId !== 'string') {
+    throw new Error(data.error || 'Could not initialize PayPal order.');
+  }
+  return data.orderId;
+}
+
+export async function recordPurchaseReceipt(result: BillingCheckoutResult): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+  const receiptId = `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    await setDoc(doc(db, 'purchaseReceipts', receiptId), {
+      uid: currentUser.uid,
+      productId: result.productId,
+      priceEur: result.priceEur.slice(0, 16),
+      provider: result.provider,
+      orderTokenHash: result.orderTokenHash.slice(0, 128),
+      cashGranted: result.cashGranted,
+      boostShotsGranted: result.boostShotsGranted,
+      verified: result.verified,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.CREATE, `purchaseReceipts/${receiptId}`);
+    } catch {
+      // Logged to console
+    }
+  }
+}
+
+export async function capturePayPalOrder(
+  orderId: string,
+  productId: PlayProductSku
+): Promise<BillingCheckoutResult> {
+  const catalogPack = ALL_STORE_PACKS.find((p) => p.id === productId);
+  if (!catalogPack) {
+    throw new Error('Unknown store pack SKU.');
+  }
+
+  const res = await fetch('/api/billing/paypal/capture-order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId, productId }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'PayPal payment verification failed.');
+  }
+
+  const orderTokenHash =
+    typeof data.orderTokenHash === 'string' && data.orderTokenHash.length >= 8
+      ? data.orderTokenHash
+      : await hashToken(`paypal:${productId}:${orderId}`);
+
+  const result: BillingCheckoutResult = {
+    ok: true,
+    provider: 'paypal',
+    verified: Boolean(data.verified),
+    productId,
+    cashGranted: Number(data.cashGranted ?? catalogPack.cashAmount),
+    boostShotsGranted: Number(data.boostShotsGranted ?? catalogPack.boostShots),
+    priceEur: String(data.priceEur || catalogPack.priceEur),
+    orderTokenHash,
+    captureId: typeof data.captureId === 'string' ? data.captureId : undefined,
+    message: String(data.message || 'PayPal payment verified and credited.'),
+  };
+
+  await recordPurchaseReceipt(result);
+  return result;
+}
+
+const GOOGLE_PLAY_BILLING_METHOD = 'https://play.google.com/billing';
+
+export function isGooglePlayDigitalGoodsAvailable(): boolean {
+  return typeof window !== 'undefined' && typeof window.getDigitalGoodsService === 'function';
+}
+
+export async function fetchLocalizedPlayPrices(): Promise<Record<PlayProductSku, LocalizedPackPrice>> {
+  const defaults = ALL_STORE_PACKS.reduce((acc, pack) => {
+    acc[pack.id] = {
+      sku: pack.id,
+      formattedPrice: pack.priceEur,
+      source: 'catalog_default',
+    };
+    return acc;
+  }, {} as Record<PlayProductSku, LocalizedPackPrice>);
+
+  if (!isGooglePlayDigitalGoodsAvailable()) return defaults;
+
+  try {
+    const service = await window.getDigitalGoodsService!(GOOGLE_PLAY_BILLING_METHOD);
+    if (!service) return defaults;
+    const details = await service.getDetails(ALL_SKUS);
+    for (const item of details) {
+      if ((ALL_SKUS as string[]).includes(item.itemId)) {
+        const sku = item.itemId as PlayProductSku;
+        const formatted = new Intl.NumberFormat(undefined, {
+          style: 'currency',
+          currency: item.price.currency || 'EUR',
+        }).format(Number(item.price.value));
+        defaults[sku] = {
+          sku,
+          formattedPrice: formatted,
+          source: 'google_play_twa',
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Digital Goods price lookup fell back to defaults:', err);
+  }
+
+  return defaults;
+}
+
+async function hashToken(raw: string): Promise<string> {
+  try {
+    const enc = new TextEncoder().encode(raw);
+    const buf = await crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 48);
+  } catch {
+    return `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export async function purchaseCashPack(productId: PlayProductSku): Promise<BillingCheckoutResult> {
+  const catalogPack = ALL_STORE_PACKS.find((p) => p.id === productId);
+  if (!catalogPack) {
+    throw new Error('Unknown store pack SKU.');
+  }
+
+  let purchaseToken = '';
+  let provider: 'google_play_twa' | 'sandbox_preview' = 'sandbox_preview';
+
+  // 1. If running inside Android Trusted Web Activity (TWA) with Google Play Billing enabled:
+  if (isGooglePlayDigitalGoodsAvailable() && typeof window.PaymentRequest === 'function') {
+    try {
+      const service = await window.getDigitalGoodsService!(GOOGLE_PLAY_BILLING_METHOD);
+      const paymentMethods: PaymentMethodData[] = [
+        {
+          supportedMethods: GOOGLE_PLAY_BILLING_METHOD,
+          data: { sku: productId },
+        },
+      ];
+      const paymentDetails: PaymentDetailsInit = {
+        total: {
+          label: catalogPack.title,
+          amount: {
+            currency: 'EUR',
+            value: catalogPack.priceValue,
+          },
+        },
+      };
+
+      const request = new window.PaymentRequest(paymentMethods, paymentDetails);
+      const response = await request.show();
+      const details = response.details as { purchaseToken?: string } | undefined;
+      purchaseToken = details?.purchaseToken || '';
+
+      if (!purchaseToken) {
+        await response.complete('fail');
+        return {
+          ok: false,
+          provider: 'google_play_twa',
+          verified: false,
+          productId,
+          cashGranted: 0,
+          boostShotsGranted: 0,
+          priceEur: catalogPack.priceEur,
+          orderTokenHash: 'missing_token',
+          message: 'Google Play did not return a purchase token.',
+        };
+      }
+
+      provider = 'google_play_twa';
+      await response.complete('success');
+
+      // Consume consumable pack so user can buy again later
+      if (service && typeof service.consume === 'function') {
+        await service.consume(purchaseToken).catch(() => {});
+      }
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'AbortError') {
+        return {
+          ok: false,
+          cancelled: true,
+          provider: 'google_play_twa',
+          verified: false,
+          productId,
+          cashGranted: 0,
+          boostShotsGranted: 0,
+          priceEur: catalogPack.priceEur,
+          orderTokenHash: 'cancelled',
+          message: 'Google Play checkout was cancelled.',
+        };
+      }
+      console.warn('Google Play TWA bridge unavailable in browser preview, using sandbox:', err);
+      provider = 'sandbox_preview';
+    }
+  }
+
+  // 2. Verify purchase & map reward server-side via /api/billing/verify-google-play
+  const verifyRes = await fetch('/api/billing/verify-google-play', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      productId,
+      purchaseToken: purchaseToken || `sandbox_${Date.now().toString(36)}`,
+      provider,
+      uid: auth.currentUser?.uid || 'guest_local',
+    }),
+  });
+
+  const data = await verifyRes.json();
+  if (!verifyRes.ok || !data.ok) {
+    throw new Error(data.error || 'Server purchase verification failed.');
+  }
+
+  const orderTokenHash =
+    typeof data.orderTokenHash === 'string' && data.orderTokenHash.length >= 8
+      ? data.orderTokenHash
+      : await hashToken(purchaseToken || `sandbox_${Date.now()}`);
+
+  const result: BillingCheckoutResult = {
+    ok: true,
+    provider: data.provider === 'google_play_twa' ? 'google_play_twa' : 'sandbox_preview',
+    verified: Boolean(data.verified),
+    productId,
+    cashGranted: Number(data.cashGranted ?? catalogPack.cashAmount),
+    boostShotsGranted: Number(data.boostShotsGranted ?? catalogPack.boostShots),
+    priceEur: String(data.priceEur || catalogPack.priceEur),
+    orderTokenHash,
+    message: String(data.message || 'Purchase verified and credited.'),
+  };
+
+  // 3. Log immutable receipt to Firestore /purchaseReceipts when signed in
+  await recordPurchaseReceipt(result);
+
+  return result;
+}

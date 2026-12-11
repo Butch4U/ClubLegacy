@@ -1,0 +1,354 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private user account metadata and PII isolated to the account owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "friendCode": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "language": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "provider": { "type": "string", "enum": ["google", "google_play", "email"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "friendCode", "language", "provider", "createdAt", "updatedAt"]
+    },
+    "PublicManagerProfile": {
+      "title": "PublicManagerProfile",
+      "description": "Publicly readable non-PII manager card used for friend discovery and chat headers.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "friendCode": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "clubName": { "type": "string", "maxLength": 80 },
+        "clubOvr": { "type": "number" },
+        "providerTag": { "type": "string", "enum": ["google", "google_play", "email"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "friendCode", "clubName", "clubOvr", "providerTag", "updatedAt"]
+    },
+    "FriendCodeIndex": {
+      "title": "FriendCodeIndex",
+      "description": "Direct-lookup friend code registry mapping an alphanumeric code to a non-PII manager profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "clubName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "clubName", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Bidirectional friend connection request and active friendship state between two managers.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fromClub": { "type": "string", "maxLength": 80 },
+        "toClub": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "toName", "fromClub", "toClub", "status", "createdAt", "updatedAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct friend-to-friend chat room parent document acting as the Master Gate for messages.",
+      "type": "object",
+      "properties": {
+        "participantA": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participantB": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participantAName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participantBName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantA", "participantB", "participantAName", "participantBName", "lastMessageText", "lastSenderUid", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable real-time chat message between two accepted friends.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "AI-triaged player support issue escalated to the developer (devilz4thewin@gmail.com).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "managerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "clubName": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "category": { "type": "string", "enum": ["bug", "account", "gameplay", "billing", "other"] },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "details": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "aiDiagnosis": { "type": "string", "maxLength": 1500 },
+        "recipientEmail": { "type": "string", "maxLength": 120 },
+        "deliveryStatus": { "type": "string", "enum": ["logged", "emailed", "mailto_ready"] },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "managerName", "clubName", "language", "category", "summary", "details", "recipientEmail", "deliveryStatus", "status", "createdAt", "updatedAt"]
+    },
+    "OnlineDivision": {
+      "title": "OnlineDivision",
+      "description": "Monthly regional online multiplayer division grouping managers within a <=10 OVR band.",
+      "type": "object",
+      "properties": {
+        "divisionId": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "regionId": { "type": "string", "enum": ["eu_east", "eu_central", "eu_west", "us_east", "us_west", "asia_pacific"] },
+        "ovrMin": { "type": "number" },
+        "ovrMax": { "type": "number" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["divisionId", "monthKey", "regionId", "ovrMin", "ovrMax", "title", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "OnlineDivisionEntry": {
+      "title": "OnlineDivisionEntry",
+      "description": "Real-time synced club standings and squad strength card for a real human manager in an online division.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "divisionId": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "clubName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shortName": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "primaryColor": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "secondaryColor": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "formation": { "type": "string", "enum": ["4-3-3", "4-4-2", "4-2-3-1", "3-5-2", "5-3-2"] },
+        "clubOvr": { "type": "number" },
+        "played": { "type": "number" },
+        "won": { "type": "number" },
+        "drawn": { "type": "number" },
+        "lost": { "type": "number" },
+        "goalsFor": { "type": "number" },
+        "goalsAgainst": { "type": "number" },
+        "points": { "type": "number" },
+        "regionId": { "type": "string", "enum": ["eu_east", "eu_central", "eu_west", "us_east", "us_west", "asia_pacific"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "divisionId", "managerName", "clubName", "shortName", "primaryColor", "secondaryColor", "formation", "clubOvr", "played", "won", "drawn", "lost", "goalsFor", "goalsAgainst", "points", "regionId", "createdAt", "updatedAt"]
+    },
+    "OnlineMatchRecord": {
+      "title": "OnlineMatchRecord",
+      "description": "Immutable head-to-head online match result recorded inside a shared multiplayer division.",
+      "type": "object",
+      "properties": {
+        "divisionId": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "homeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "homeClubName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "awayUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "awayClubName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "homeGoals": { "type": "number" },
+        "awayGoals": { "type": "number" },
+        "round": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["divisionId", "recordedByUid", "homeUid", "homeClubName", "awayUid", "awayClubName", "homeGoals", "awayGoals", "round", "createdAt"]
+    },
+    "PurchaseReceipt": {
+      "title": "PurchaseReceipt",
+      "description": "Immutable record of a verified PayPal, Google Play, or sandbox store purchase.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": {
+          "type": "string",
+          "enum": [
+            "cash_pack_499",
+            "cash_pack_999",
+            "cash_pack_1999",
+            "boost_pack_499",
+            "boost_pack_999",
+            "boost_pack_1999",
+            "scout_pass_499",
+            "scout_pass_999",
+            "scout_pass_1499",
+            "kit_addon_patterns",
+            "kit_addon_metallics",
+            "kit_addon_finishes",
+            "kit_addon_print"
+          ]
+        },
+        "priceEur": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "provider": { "type": "string", "enum": ["google_play_twa", "paypal", "sandbox_preview"] },
+        "orderTokenHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "cashGranted": { "type": "number" },
+        "boostShotsGranted": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "productId", "priceEur", "provider", "orderTokenHash", "cashGranted", "verified", "createdAt"]
+    },
+    "AdRewardLog": {
+      "title": "AdRewardLog",
+      "description": "Immutable daily rewarded-ad completion log supporting the 30-video/day midnight cap.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rewardMode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "provider": { "type": "string", "enum": ["admob_twa", "google_h5_ads", "sponsor_preview"] },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "rewardMode", "provider", "dateKey", "createdAt"]
+    },
+    "UserBlock": {
+      "title": "UserBlock",
+      "description": "Bidirectional communication block record preventing friend requests and direct chat between two users.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockedUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockedName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pairId", "blockerUid", "blockedUid", "blockedName", "createdAt"]
+    },
+    "TransferAuction": {
+      "title": "TransferAuction",
+      "description": "Live 4-minute user-only transfer market auction lot for system-generated or user-listed players.",
+      "type": "object",
+      "properties": {
+        "lotId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "enum": ["generated", "user"] },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "cycleId": { "type": "number" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sellingClub": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "playerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "playerNationality": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "playerPosition": { "type": "string", "enum": ["GK", "DEF", "MID", "FWD"] },
+        "playerAge": { "type": "number" },
+        "playerRating": { "type": "number" },
+        "playerPotential": { "type": "number" },
+        "playerWage": { "type": "number" },
+        "playerIsWonderkid": { "type": "boolean" },
+        "estimatedValue": { "type": "number" },
+        "askingPrice": { "type": "number" },
+        "currentBid": { "type": "number" },
+        "minIncrement": { "type": "number" },
+        "highestBidder": { "type": "string", "maxLength": 80 },
+        "highestBidderUid": { "type": "string", "maxLength": 128 },
+        "bidCount": { "type": "number" },
+        "endsAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lotId",
+        "source",
+        "status",
+        "cycleId",
+        "sellerUid",
+        "sellingClub",
+        "playerId",
+        "playerName",
+        "playerNationality",
+        "playerPosition",
+        "playerAge",
+        "playerRating",
+        "playerPotential",
+        "playerWage",
+        "playerIsWonderkid",
+        "estimatedValue",
+        "askingPrice",
+        "currentBid",
+        "minIncrement",
+        "highestBidder",
+        "highestBidderUid",
+        "bidCount",
+        "endsAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private user profile and email PII accessible only to the owner or admin."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicManagerProfile" },
+      "description": "Public non-PII manager profile for friends list and chat headers."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCodeIndex" },
+      "description": "Direct single-doc lookup mapping a friend code to a manager UID."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests and accepted friendships between two managers."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Direct friend-to-friend chat metadata."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a friend chat room."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Escalated support issues shared with devilz4thewin@gmail.com."
+    },
+    "/onlineDivisions/{divisionId}": {
+      "schema": { "$ref": "#/entities/OnlineDivision" },
+      "description": "Monthly regional online multiplayer divisions (<=10 OVR spread)."
+    },
+    "/onlineDivisions/{divisionId}/entries/{userId}": {
+      "schema": { "$ref": "#/entities/OnlineDivisionEntry" },
+      "description": "Real human manager club entries and live standings inside an online division."
+    },
+    "/onlineDivisions/{divisionId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/OnlineMatchRecord" },
+      "description": "Immutable head-to-head online match history inside a shared division."
+    },
+    "/purchaseReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/PurchaseReceipt" },
+      "description": "Owner-isolated purchase receipts for €4.99, €9.99, and €19.99 Google Play cash and boost bundles."
+    },
+    "/adRewardLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdRewardLog" },
+      "description": "Owner-isolated rewarded ad completion logs enforcing the 30/day cap."
+    },
+    "/userBlocks/{pairId}": {
+      "schema": { "$ref": "#/entities/UserBlock" },
+      "description": "Pair-keyed communication blocks enforced at Firestore security rules level."
+    },
+    "/transferAuctions/{lotId}": {
+      "schema": { "$ref": "#/entities/TransferAuction" },
+      "description": "Live 4-minute user-only player auction lots synced across human managers."
+    }
+  }
+}

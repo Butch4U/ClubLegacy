@@ -1,0 +1,662 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Hardened Primitives ===
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFriendCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 20 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'devilz4thewin@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // === Validation Blueprints (Pillar 2: Anti-Update-Gap) ===
+    function isValidUserPrivateProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'friendCode', 'language', 'provider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'friendCode', 'language', 'provider', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidFriendCode(data.friendCode)
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 12
+        && data.provider is string && data.provider in ['google', 'google_play', 'email']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'friendCode', 'clubName', 'clubOvr', 'providerTag', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'friendCode', 'clubName', 'clubOvr', 'providerTag', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidFriendCode(data.friendCode)
+        && data.clubName is string && data.clubName.size() <= 80
+        && data.clubOvr is number && data.clubOvr >= 0 && data.clubOvr <= 120
+        && data.providerTag is string && data.providerTag in ['google', 'google_play', 'email']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCodeIndex(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'clubName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'clubName', 'createdAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.clubName is string && data.clubName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll(['fromUid', 'toUid', 'fromName', 'toName', 'fromClub', 'toClub', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['fromUid', 'toUid', 'fromName', 'toName', 'fromClub', 'toClub', 'status', 'createdAt', 'updatedAt'])
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 80
+        && data.fromClub is string && data.fromClub.size() <= 80
+        && data.toClub is string && data.toClub.size() <= 80
+        && data.status is string && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatRoom(data) {
+      return data.keys().hasAll(['participantA', 'participantB', 'participantAName', 'participantBName', 'lastMessageText', 'lastSenderUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['participantA', 'participantB', 'participantAName', 'participantBName', 'lastMessageText', 'lastSenderUid', 'createdAt', 'updatedAt'])
+        && data.participantA is string && isValidId(data.participantA)
+        && data.participantB is string && isValidId(data.participantB)
+        && data.participantA != data.participantB
+        && data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 80
+        && data.participantBName is string && data.participantBName.size() >= 1 && data.participantBName.size() <= 80
+        && data.lastMessageText is string && data.lastMessageText.size() <= 500
+        && data.lastSenderUid is string && data.lastSenderUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'text', 'createdAt'])
+        && data.senderUid is string && data.senderUid == request.auth.uid && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['userId', 'userEmail', 'managerName', 'clubName', 'language', 'category', 'summary', 'details', 'recipientEmail', 'deliveryStatus', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'userEmail', 'managerName', 'clubName', 'language', 'category', 'summary', 'details', 'aiDiagnosis', 'recipientEmail', 'deliveryStatus', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() <= 200
+        && data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 80
+        && data.clubName is string && data.clubName.size() <= 80
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 40
+        && data.category is string && data.category in ['bug', 'account', 'gameplay', 'billing', 'other']
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 200
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 3000
+        && (!('aiDiagnosis' in data) || (data.aiDiagnosis is string && data.aiDiagnosis.size() <= 1500))
+        && data.recipientEmail is string && data.recipientEmail == 'devilz4thewin@gmail.com'
+        && data.deliveryStatus is string && data.deliveryStatus in ['logged', 'emailed', 'mailto_ready']
+        && data.status is string && data.status in ['open', 'reviewing', 'resolved']
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineDivision(data) {
+      return data.keys().hasAll(['divisionId', 'monthKey', 'regionId', 'ovrMin', 'ovrMax', 'title', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['divisionId', 'monthKey', 'regionId', 'ovrMin', 'ovrMax', 'title', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.divisionId is string && data.divisionId.size() >= 4 && data.divisionId.size() <= 80 && isValidId(data.divisionId)
+        && data.monthKey is string && data.monthKey.size() >= 7 && data.monthKey.size() <= 10 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.regionId is string && data.regionId in ['eu_east', 'eu_central', 'eu_west', 'us_east', 'us_west', 'asia_pacific']
+        && data.ovrMin is number && data.ovrMin >= 50 && data.ovrMin <= 95
+        && data.ovrMax is number && data.ovrMax >= data.ovrMin && data.ovrMax <= data.ovrMin + 10
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineDivisionEntry(data) {
+      return data.keys().hasAll(['uid', 'divisionId', 'managerName', 'clubName', 'shortName', 'primaryColor', 'secondaryColor', 'formation', 'clubOvr', 'played', 'won', 'drawn', 'lost', 'goalsFor', 'goalsAgainst', 'points', 'regionId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'divisionId', 'managerName', 'clubName', 'shortName', 'primaryColor', 'secondaryColor', 'formation', 'clubOvr', 'played', 'won', 'drawn', 'lost', 'goalsFor', 'goalsAgainst', 'points', 'regionId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.divisionId is string && data.divisionId.size() >= 4 && data.divisionId.size() <= 80 && isValidId(data.divisionId)
+        && data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 80
+        && data.clubName is string && data.clubName.size() >= 1 && data.clubName.size() <= 80
+        && data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 6
+        && data.primaryColor is string && data.primaryColor.size() >= 4 && data.primaryColor.size() <= 12
+        && data.secondaryColor is string && data.secondaryColor.size() >= 4 && data.secondaryColor.size() <= 12
+        && data.formation is string && data.formation in ['4-3-3', '4-4-2', '4-2-3-1', '3-5-2', '5-3-2']
+        && data.clubOvr is number && data.clubOvr >= 40 && data.clubOvr <= 100
+        && data.played is number && data.played >= 0 && data.played <= 40
+        && data.won is number && data.won >= 0 && data.won <= 40
+        && data.drawn is number && data.drawn >= 0 && data.drawn <= 40
+        && data.lost is number && data.lost >= 0 && data.lost <= 40
+        && data.goalsFor is number && data.goalsFor >= 0 && data.goalsFor <= 300
+        && data.goalsAgainst is number && data.goalsAgainst >= 0 && data.goalsAgainst <= 300
+        && data.points is number && data.points >= 0 && data.points <= 120
+        && data.regionId is string && data.regionId in ['eu_east', 'eu_central', 'eu_west', 'us_east', 'us_west', 'asia_pacific']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineMatchRecord(data) {
+      return data.keys().hasAll(['divisionId', 'recordedByUid', 'homeUid', 'homeClubName', 'awayUid', 'awayClubName', 'homeGoals', 'awayGoals', 'round', 'createdAt'])
+        && data.keys().hasOnly(['divisionId', 'recordedByUid', 'homeUid', 'homeClubName', 'awayUid', 'awayClubName', 'homeGoals', 'awayGoals', 'round', 'createdAt'])
+        && data.divisionId is string && data.divisionId.size() >= 4 && data.divisionId.size() <= 80 && isValidId(data.divisionId)
+        && data.recordedByUid is string && data.recordedByUid == request.auth.uid && isValidId(data.recordedByUid)
+        && data.homeUid is string && isValidId(data.homeUid)
+        && data.awayUid is string && isValidId(data.awayUid)
+        && data.homeUid != data.awayUid
+        && (data.homeUid == request.auth.uid || data.awayUid == request.auth.uid)
+        && data.homeClubName is string && data.homeClubName.size() >= 1 && data.homeClubName.size() <= 80
+        && data.awayClubName is string && data.awayClubName.size() >= 1 && data.awayClubName.size() <= 80
+        && data.homeGoals is number && data.homeGoals >= 0 && data.homeGoals <= 25
+        && data.awayGoals is number && data.awayGoals >= 0 && data.awayGoals <= 25
+        && data.round is number && data.round >= 1 && data.round <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPurchaseReceipt(data) {
+      return data.keys().hasAll(['uid', 'productId', 'priceEur', 'provider', 'orderTokenHash', 'cashGranted', 'verified', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'productId', 'priceEur', 'provider', 'orderTokenHash', 'cashGranted', 'boostShotsGranted', 'verified', 'createdAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.productId is string && data.productId in [
+          'cash_pack_499', 'cash_pack_999', 'cash_pack_1999',
+          'boost_pack_499', 'boost_pack_999', 'boost_pack_1999',
+          'scout_pass_499', 'scout_pass_999', 'scout_pass_1499',
+          'kit_addon_patterns', 'kit_addon_metallics', 'kit_addon_finishes', 'kit_addon_print'
+        ]
+        && data.priceEur is string && data.priceEur.size() >= 3 && data.priceEur.size() <= 16
+        && data.provider is string && data.provider in ['google_play_twa', 'paypal', 'sandbox_preview']
+        && data.orderTokenHash is string && data.orderTokenHash.size() >= 8 && data.orderTokenHash.size() <= 128
+        && data.cashGranted is number
+        && ((data.productId == 'cash_pack_499' && data.cashGranted == 10000000)
+          || (data.productId == 'cash_pack_999' && data.cashGranted == 25000000)
+          || (data.productId == 'cash_pack_1999' && data.cashGranted == 65000000)
+          || (data.productId == 'boost_pack_499' && data.cashGranted == 1500000)
+          || (data.productId == 'boost_pack_999' && data.cashGranted == 4000000)
+          || (data.productId == 'boost_pack_1999' && data.cashGranted == 10000000)
+          || (data.productId == 'scout_pass_499' && data.cashGranted == 0)
+          || (data.productId == 'scout_pass_999' && data.cashGranted == 0)
+          || (data.productId == 'scout_pass_1499' && data.cashGranted == 0)
+          || (data.productId == 'kit_addon_patterns' && data.cashGranted == 0)
+          || (data.productId == 'kit_addon_metallics' && data.cashGranted == 0)
+          || (data.productId == 'kit_addon_finishes' && data.cashGranted == 0)
+          || (data.productId == 'kit_addon_print' && data.cashGranted == 0))
+        && (!('boostShotsGranted' in data) || (data.boostShotsGranted is number && data.boostShotsGranted >= 0 && data.boostShotsGranted <= 150))
+        && data.verified is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdRewardLog(data) {
+      return data.keys().hasAll(['uid', 'rewardMode', 'provider', 'dateKey', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'rewardMode', 'provider', 'dateKey', 'createdAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.rewardMode is string && data.rewardMode.size() >= 2 && data.rewardMode.size() <= 40
+        && data.provider is string && data.provider in ['admob_twa', 'google_h5_ads', 'sponsor_preview']
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserBlock(data) {
+      return data.keys().hasAll(['pairId', 'blockerUid', 'blockedUid', 'blockedName', 'createdAt'])
+        && data.keys().hasOnly(['pairId', 'blockerUid', 'blockedUid', 'blockedName', 'createdAt'])
+        && data.pairId is string && isValidId(data.pairId)
+        && data.blockerUid is string && data.blockerUid == request.auth.uid && isValidId(data.blockerUid)
+        && data.blockedUid is string && isValidId(data.blockedUid)
+        && data.blockedUid != data.blockerUid
+        && data.blockedName is string && data.blockedName.size() >= 1 && data.blockedName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransferAuction(data) {
+      return data.keys().hasAll([
+          'lotId', 'source', 'status', 'cycleId', 'sellerUid', 'sellingClub',
+          'playerId', 'playerName', 'playerNationality', 'playerPosition',
+          'playerAge', 'playerRating', 'playerPotential', 'playerWage', 'playerIsWonderkid',
+          'estimatedValue', 'askingPrice', 'currentBid', 'minIncrement',
+          'highestBidder', 'highestBidderUid', 'bidCount', 'endsAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lotId', 'source', 'status', 'cycleId', 'sellerUid', 'sellingClub',
+          'playerId', 'playerName', 'playerNationality', 'playerPosition',
+          'playerAge', 'playerRating', 'playerPotential', 'playerWage', 'playerIsWonderkid',
+          'estimatedValue', 'askingPrice', 'currentBid', 'minIncrement',
+          'highestBidder', 'highestBidderUid', 'bidCount', 'endsAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.lotId is string && data.lotId.size() >= 4 && data.lotId.size() <= 128 && isValidId(data.lotId)
+        && data.source is string && data.source in ['generated', 'user']
+        && data.status is string && data.status in ['open', 'closed']
+        && data.cycleId is number && data.cycleId >= 0
+        && data.sellerUid is string && data.sellerUid.size() >= 1 && data.sellerUid.size() <= 128 && isValidId(data.sellerUid)
+        && data.sellingClub is string && data.sellingClub.size() >= 1 && data.sellingClub.size() <= 80
+        && data.playerId is string && data.playerId.size() >= 1 && data.playerId.size() <= 128 && isValidId(data.playerId)
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80
+        && data.playerNationality is string && data.playerNationality.size() >= 1 && data.playerNationality.size() <= 60
+        && data.playerPosition is string && data.playerPosition in ['GK', 'DEF', 'MID', 'FWD']
+        && data.playerAge is number && data.playerAge >= 16 && data.playerAge <= 32
+        && data.playerRating is number && data.playerRating >= 50 && data.playerRating <= 99
+        && data.playerPotential is number && data.playerPotential >= data.playerRating && data.playerPotential <= 99
+        && data.playerWage is number && data.playerWage >= 1000 && data.playerWage <= 2000000
+        && data.playerIsWonderkid is bool
+        && data.estimatedValue is number && data.estimatedValue >= 50000 && data.estimatedValue <= 500000000
+        && data.askingPrice is number && data.askingPrice >= 50000 && data.askingPrice <= 1000000000
+        && data.currentBid is number && data.currentBid >= 50000 && data.currentBid <= 1500000000
+        && data.minIncrement is number && data.minIncrement >= 25000 && data.minIncrement <= 50000000
+        && data.highestBidder is string && data.highestBidder.size() <= 80
+        && data.highestBidderUid is string && data.highestBidderUid.size() <= 128
+        && data.bidCount is number && data.bidCount >= 0 && data.bidCount <= 10000
+        && data.endsAtMs is number && data.endsAtMs >= 1000000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isPairBlocked(pairId) {
+      return exists(/databases/$(database)/documents/userBlocks/$(pairId));
+    }
+
+    function isChatParticipant(chatId) {
+      let chatDoc = get(/databases/$(database)/documents/chats/$(chatId));
+      return chatDoc.data.participantA == request.auth.uid || chatDoc.data.participantB == request.auth.uid;
+    }
+
+    function isAcceptedFriendshipMatch(chatId, uidA, uidB) {
+      let fr = get(/databases/$(database)/documents/friendRequests/$(chatId)).data;
+      return fr.status == 'accepted' && (
+        (fr.fromUid == uidA && fr.toUid == uidB) ||
+        (fr.fromUid == uidB && fr.toUid == uidA)
+      );
+    }
+
+    function isDivisionMember(divisionId) {
+      return exists(/databases/$(database)/documents/onlineDivisions/$(divisionId))
+        && exists(/databases/$(database)/documents/onlineDivisions/$(divisionId)/entries/$(request.auth.uid));
+    }
+
+    // === 1. Private User Profiles (PII-Isolated) ===
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivateProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivateProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().friendCode == existing().friendCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'email', 'provider', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // === 2. Public Non-PII Manager Profiles ===
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().friendCode == existing().friendCode
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'clubName', 'clubOvr', 'providerTag', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // === 3. Direct Friend Code Lookup Registry (No Blanket List) ===
+    match /friendCodes/{code} {
+      allow get: if isSignedIn() && isValidFriendCode(code);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidFriendCode(code)
+        && isValidFriendCodeIndex(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidFriendCode(code)
+        && isValidFriendCodeIndex(incoming())
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'clubName']);
+      allow delete: if false;
+    }
+
+    // === 4. Friend Requests & Active Friendships ===
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !isPairBlocked(requestId)
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && existing().status == 'pending'
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !isPairBlocked(requestId)
+        && (
+          (existing().toUid == request.auth.uid
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toName', 'toClub', 'updatedAt']))
+        );
+      allow delete: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // === 5. Direct Friend-to-Friend Chat Rooms & Messages (Master Gate + Block Guard) ===
+    match /chats/{chatId} {
+      allow get: if isSignedIn()
+        && isValidId(chatId)
+        && (existing().participantA == request.auth.uid || existing().participantB == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.participantA == request.auth.uid || resource.data.participantB == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(chatId)
+        && isValidChatRoom(incoming())
+        && (incoming().participantA == request.auth.uid || incoming().participantB == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !isPairBlocked(chatId)
+        && exists(/databases/$(database)/documents/friendRequests/$(chatId))
+        && isAcceptedFriendshipMatch(chatId, incoming().participantA, incoming().participantB);
+      allow update: if isSignedIn()
+        && isValidId(chatId)
+        && isValidChatRoom(incoming())
+        && (existing().participantA == request.auth.uid || existing().participantB == request.auth.uid)
+        && incoming().participantA == existing().participantA
+        && incoming().participantB == existing().participantB
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !isPairBlocked(chatId)
+        && (
+          (incoming().lastSenderUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderUid', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isChatParticipant(chatId) && !isPairBlocked(chatId);
+        allow list: if isSignedIn() && isValidId(chatId) && isChatParticipant(chatId) && !isPairBlocked(chatId);
+        allow create: if isSignedIn()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().createdAt == request.time
+          && isChatParticipant(chatId)
+          && !isPairBlocked(chatId);
+        allow update, delete: if false;
+      }
+    }
+
+    // === 6. AI-Triaged Support Tickets (Shared with devilz4thewin@gmail.com) ===
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn()
+        && isValidId(ticketId)
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && existing().status != 'resolved'
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    // === 7. Live Online Multiplayer Divisions (Regional <=10 OVR Sync) ===
+    match /onlineDivisions/{divisionId} {
+      allow get: if isSignedIn() && isValidId(divisionId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(divisionId)
+        && isValidOnlineDivision(incoming())
+        && incoming().divisionId == divisionId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(divisionId)
+        && isValidOnlineDivision(incoming())
+        && incoming().divisionId == existing().divisionId
+        && incoming().monthKey == existing().monthKey
+        && incoming().regionId == existing().regionId
+        && incoming().ovrMin == existing().ovrMin
+        && incoming().ovrMax == existing().ovrMax
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])) ||
+          (isDivisionMember(divisionId) && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']))
+        );
+      allow delete: if false;
+
+      match /entries/{userId} {
+        allow get: if isSignedIn() && isValidId(divisionId) && isValidId(userId) && (isOwner(userId) || isDivisionMember(divisionId));
+        allow list: if isSignedIn() && isValidId(divisionId) && resource.data.divisionId == divisionId && isDivisionMember(divisionId);
+        allow create: if isOwner(userId)
+          && isValidId(divisionId)
+          && isValidId(userId)
+          && isValidOnlineDivisionEntry(incoming())
+          && incoming().divisionId == divisionId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/onlineDivisions/$(divisionId));
+        allow update: if isOwner(userId)
+          && isValidId(divisionId)
+          && isValidId(userId)
+          && isValidOnlineDivisionEntry(incoming())
+          && incoming().uid == existing().uid
+          && incoming().divisionId == existing().divisionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/onlineDivisions/$(divisionId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'managerName', 'clubName', 'shortName', 'primaryColor', 'secondaryColor',
+            'formation', 'clubOvr', 'played', 'won', 'drawn', 'lost',
+            'goalsFor', 'goalsAgainst', 'points', 'regionId', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /matches/{matchId} {
+        allow get: if isSignedIn() && isValidId(divisionId) && isValidId(matchId) && isDivisionMember(divisionId);
+        allow list: if isSignedIn() && isValidId(divisionId) && resource.data.divisionId == divisionId && isDivisionMember(divisionId);
+        allow create: if isSignedIn()
+          && isValidId(divisionId)
+          && isValidId(matchId)
+          && isValidOnlineMatchRecord(incoming())
+          && incoming().divisionId == divisionId
+          && incoming().createdAt == request.time
+          && isDivisionMember(divisionId);
+        allow update, delete: if false;
+      }
+    }
+
+    // === 8. Verified Purchase Receipts (Owner & Admin Only, Immutable) ===
+    match /purchaseReceipts/{receiptId} {
+      allow get: if isSignedIn()
+        && isValidId(receiptId)
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(receiptId)
+        && isValidPurchaseReceipt(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // === 9. Daily Rewarded Ad Completion Logs (Owner & Admin Only, Immutable) ===
+    match /adRewardLogs/{logId} {
+      allow get: if isSignedIn()
+        && isValidId(logId)
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAdRewardLog(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // === 10. Bidirectional User Blocks (Zero Communication Guard) ===
+    match /userBlocks/{pairId} {
+      allow get: if isSignedIn()
+        && isValidId(pairId)
+        && (existing().blockerUid == request.auth.uid || existing().blockedUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(pairId)
+        && isValidUserBlock(incoming())
+        && incoming().pairId == pairId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(pairId)
+        && existing().blockerUid == request.auth.uid;
+    }
+
+    // === 11. Live 4-Minute User-Only Transfer Auctions ===
+    match /transferAuctions/{lotId} {
+      allow get: if isSignedIn() && isValidId(lotId);
+      allow list: if isSignedIn() && resource.data.status == 'open';
+      allow create: if isSignedIn()
+        && isValidId(lotId)
+        && isValidTransferAuction(incoming())
+        && incoming().lotId == lotId
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().source == 'user'
+            && incoming().sellerUid == request.auth.uid
+            && incoming().highestBidderUid == ''
+            && incoming().bidCount == 0) ||
+          (incoming().source == 'generated'
+            && incoming().sellerUid == 'system'
+            && incoming().highestBidderUid == request.auth.uid
+            && incoming().bidCount == 1)
+        );
+      allow update: if isSignedIn()
+        && isValidId(lotId)
+        && isValidTransferAuction(incoming())
+        && existing().status == 'open'
+        && incoming().lotId == existing().lotId
+        && incoming().source == existing().source
+        && incoming().cycleId == existing().cycleId
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().sellingClub == existing().sellingClub
+        && incoming().playerId == existing().playerId
+        && incoming().playerName == existing().playerName
+        && incoming().playerNationality == existing().playerNationality
+        && incoming().playerPosition == existing().playerPosition
+        && incoming().playerAge == existing().playerAge
+        && incoming().playerRating == existing().playerRating
+        && incoming().playerPotential == existing().playerPotential
+        && incoming().playerWage == existing().playerWage
+        && incoming().playerIsWonderkid == existing().playerIsWonderkid
+        && incoming().estimatedValue == existing().estimatedValue
+        && incoming().askingPrice == existing().askingPrice
+        && incoming().minIncrement == existing().minIncrement
+        && incoming().endsAtMs == existing().endsAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (incoming().status == 'open'
+            && existing().sellerUid != request.auth.uid
+            && incoming().highestBidderUid == request.auth.uid
+            && incoming().bidCount == existing().bidCount + 1
+            && (
+              (existing().bidCount == 0 && incoming().currentBid >= existing().askingPrice) ||
+              (existing().bidCount > 0 && incoming().currentBid >= existing().currentBid + existing().minIncrement)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentBid', 'highestBidder', 'highestBidderUid', 'bidCount', 'updatedAt'
+            ])) ||
+          (incoming().status == 'closed'
+            && (existing().sellerUid == request.auth.uid || existing().highestBidderUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // === 12. Admin Registry (Server / Console Managed Only) ===
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if false;
+      allow write: if false;
+    }
+  }
+}

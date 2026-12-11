@@ -1,0 +1,6 @@
+{
+  "name": "Club Legacy",
+  "description": "Strategic football management game combining real-time 2D match tactics, dynamic player development, transfer auctions, and club campus building.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

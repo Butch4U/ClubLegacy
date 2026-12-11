@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-electric-blue: #0088ff;
+  --color-electric-cyan: #00c2ff;
+  --color-ferrari-red: #ff2800;
+  --color-ferrari-deep: #d40000;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #060b16;
+    color: #f1f5f9;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Full-App Landscape Stage: Electric Blue & Ferrari Red atmospheric racing-pitch dark canvas */
+.landscape-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #060b16;
+  background-image:
+    radial-gradient(ellipse 60% 42% at 12% 0%, rgba(0, 136, 255, 0.16), transparent 65%),
+    radial-gradient(ellipse 52% 38% at 92% 4%, rgba(255, 40, 0, 0.14), transparent 62%);
+  display: flex;
+  flex-direction: column;
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .landscape-stage.force-landscape {
+    top: 0;
+    left: 0;
+    right: auto;
+    bottom: auto;
+    width: 100dvh;
+    height: 100dvw;
+    transform: rotate(90deg) translateY(-100%);
+    transform-origin: top left;
+  }
+}
+
+/* Custom sleek Electric Blue / dark-navy scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: #060b16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1a2d4d;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #0088ff;
+}
