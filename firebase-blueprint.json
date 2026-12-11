@@ -27,6 +27,7 @@
         "clubName": { "type": "string", "maxLength": 80 },
         "clubOvr": { "type": "number" },
         "providerTag": { "type": "string", "enum": ["google", "google_play", "email"] },
+        "friendRequestPolicy": { "type": "string", "enum": ["everyone", "contacts_only", "none"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "friendCode", "clubName", "clubOvr", "providerTag", "updatedAt"]
@@ -55,10 +56,30 @@
         "fromClub": { "type": "string", "maxLength": 80 },
         "toClub": { "type": "string", "maxLength": 80 },
         "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "viaCode": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["fromUid", "toUid", "fromName", "toName", "fromClub", "toClub", "status", "createdAt", "updatedAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Non-PII invite-a-friend link and gameplay milestone progress used for inviter bonuses and Social Achievements.",
+      "type": "object",
+      "properties": {
+        "referredUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "referredClub": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerCode": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "matchesWon": { "type": "number" },
+        "campusLevelSum": { "type": "number" },
+        "clubOvr": { "type": "number" },
+        "topFourFinished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referredUid", "referredName", "referredClub", "referrerUid", "referrerCode", "matchesWon", "campusLevelSum", "clubOvr", "topFourFinished", "createdAt", "updatedAt"]
     },
     "ChatRoom": {
       "title": "ChatRoom",
@@ -349,6 +370,10 @@
     "/transferAuctions/{lotId}": {
       "schema": { "$ref": "#/entities/TransferAuction" },
       "description": "Live 4-minute user-only player auction lots synced across human managers."
+    },
+    "/referrals/{referredUid}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Friend invite referral links and non-PII club milestone progress for inviter rewards and Social Achievements."
     }
   }
 }

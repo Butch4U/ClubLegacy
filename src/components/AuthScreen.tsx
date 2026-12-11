@@ -5,7 +5,7 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
-import { Gamepad2, Globe, Lock, Mail, ShieldCheck, Trophy, UserPlus } from 'lucide-react';
+import { Gamepad2, Gift, Globe, Lock, Mail, Play, ShieldCheck, Trophy, UserPlus } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { ASSETS } from '../data/assets';
 import { auth, googleProvider, LoginProviderTag } from '../firebase';
@@ -15,12 +15,14 @@ import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   onProviderSelected: (tag: LoginProviderTag) => void;
-  onAdminTestBypass: () => void;
+  onGuestMode: () => void;
+  pendingReferralCode?: string | null;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onProviderSelected,
-  onAdminTestBypass,
+  onGuestMode,
+  pendingReferralCode,
 }) => {
   const { langCode, setLanguage, allLanguages, t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -328,16 +330,41 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </button>
             </form>
 
-            {/* Temporary Developer / Admin Testing Quick-Access */}
-            <div className="pt-2 border-t border-[#1B2D52]">
+            {/* Referral Welcome Notice when arriving via Invite Link */}
+            {pendingReferralCode && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 flex items-start gap-2">
+                <Gift className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  Friend invite code <strong className="font-mono text-white">{pendingReferralCode}</strong>{' '}
+                  detected! Sign in or register to unlock your <strong>+€1.5M &amp; +3 Boosts</strong> welcome bonus.
+                </div>
+              </div>
+            )}
+
+            {/* Strict Data Privacy & Minimization Notice */}
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-100/90 flex items-start gap-2 leading-relaxed">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>
+                <strong className="text-emerald-300">Privacy Guarantee:</strong> Your sign-in details are
+                protected and used <strong>solely to create and secure your account</strong>. We never
+                store unnecessary personal data.
+              </span>
+            </div>
+
+            {/* Guest Test Mode (No Registration Required — Chat Locked) */}
+            <div className="pt-2 border-t border-[#1B2D52] space-y-1.5">
               <button
                 type="button"
-                onClick={onAdminTestBypass}
-                className="w-full py-2 px-3 rounded-lg border border-[#0088FF]/45 bg-[#0088FF]/10 hover:bg-[#0088FF]/20 text-[#38BDF8] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                onClick={onGuestMode}
+                className="w-full py-2.5 px-3 rounded-lg border border-[#0088FF]/45 bg-[#0088FF]/10 hover:bg-[#0088FF]/20 text-[#38BDF8] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
               >
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Admin Test Mode (Kiire sissepääs testimiseks)</span>
+                <Play className="w-3.5 h-3.5 shrink-0" />
+                <span>Test Game Without Registering (Guest Mode)</span>
               </button>
+              <p className="text-[10px] text-slate-400 text-center leading-snug">
+                Play the full football manager locally with zero sign-up. Live Chat &amp; Friend features
+                are disabled in Guest Mode until you create an account.
+              </p>
             </div>
           </div>
         </div>

@@ -29,6 +29,7 @@ import type { AdminTestAction } from './components/AdminTestModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ClubCrest } from './components/ClubCrest';
 import type { CompetitionsSubTab } from './components/CompetitionsAchievementsView';
+import type { FriendsDrawerTab } from './components/FriendsChatDrawer';
 import type { LiveMatchResult } from './components/LiveMatchView';
 import type { LiveOpsTab } from './components/LiveOpsShopModal';
 import { ManagerAvatar, resolveAvatarConfig } from './components/ManagerAvatar';
@@ -40,10 +41,20 @@ import {
   auth,
   db,
   ensureUserProfiles,
+  FriendRequestPolicy,
   LoginProviderTag,
   makePairId,
   SyncedUserAccount,
 } from './firebase';
+import {
+  capturePendingReferralCode,
+  clearPendingReferralCode,
+  REFERRAL_WELCOME_BONUS,
+  redeemReferralCode,
+  ReferralRecord,
+  subscribeMyReferrals,
+  syncMyReferralProgress,
+} from './services/referrals';
 import type { OnboardingSubmission } from './data/clubGenerator';
 import { OverviewHub } from './components/OverviewHub';
 import { SponsorVideoConfig, SponsorVideoModal } from './components/SponsorVideoModal';
@@ -128,6 +139,7 @@ import {
   calculateMatchdayEconomics,
   calculatePlayerValue,
   calculatePlayerWage,
+  createInitialAchievements,
   createNewCareer,
   generateAcademyProspects,
   generatePlayer,
@@ -330,6 +342,11 @@ function loadSavedCareers(): CareerState[] {
   }
 }
 
+function getCampusLevelSum(club: Club | undefined): number {
+  if (!club) return 0;
+  return Object.values(club.facilities ?? {}).reduce((sum, lv) => sum + (Number(lv) || 0), 0);
+}
+
 function applyAchievementChecks(
   career: CareerState,
   onUnlock?: (title: string) => void
@@ -337,30 +354,78 @@ function applyAchievementChecks(
   const userClub = career.clubs.find((c) => c.id === career.userClubId);
   const m = career.manager;
   const totalMatches = m.careerWins + m.careerDraws + m.careerLosses;
+  const campusSum = getCampusLevelSum(userClub);
+  const sponsorCount =
+    (userClub?.activeSponsor ? 1 : 0) + (userClub?.activeStadiumSponsor ? 1 : 0);
+  const budgetMillions = userClub ? Math.floor(Math.max(0, userClub.budget) / 1_000_000) : 0;
+  const wonderkidCount = userClub
+    ? userClub.squad.filter((p) => Boolean(p.isWonderkid)).length
+    : 0;
+  const goatMatches = career.goatLeague?.userPlayed ?? 0;
+  const goatWins = career.goatLeague?.userWins ?? 0;
+  const refStats = career.referralStats;
+
+  // Backfill any newly introduced achievements onto existing saved careers
+  const existingMap = new Map(career.achievements.map((a) => [a.id, a]));
+  const catalog = createInitialAchievements();
+  let backfilled = false;
+  const mergedAchievements = catalog.map((tpl) => {
+    const existing = existingMap.get(tpl.id);
+    if (existing) {
+      return {
+        ...tpl,
+        ...existing,
+        rewardCash: tpl.rewardCash,
+        rewardBoostShots: tpl.rewardBoostShots,
+      };
+    }
+    backfilled = true;
+    return tpl;
+  });
 
   const progressMap: Record<string, number> = {
     first_steps: totalMatches >= 1 ? 1 : 0,
     top_dog_1: m.careerWins,
     top_dog_2: m.careerWins,
+    top_dog_3: m.careerWins,
     goal_machine_1: m.careerGoals,
     goal_machine_2: m.careerGoals,
+    goal_machine_3: m.careerGoals,
     golden_glove_1: m.careerCleanSheets,
     golden_glove_2: m.careerCleanSheets,
+    golden_glove_3: m.careerCleanSheets,
     gentleman: m.fairPlayMatches,
     mogul: m.playersTraded,
     level_up: m.playersLeveledUp,
     youth_pioneer: m.youthPromoted,
     tactical_lab: m.friendliesPlayed,
     league_champion: career.trophyCabinet.length,
+    campus_builder_1: campusSum,
+    campus_builder_2: campusSum,
+    sponsor_tycoon: sponsorCount,
+    wealthy_club: budgetMillions,
+    wonderkid_scout: wonderkidCount,
+    goat_contender: goatMatches,
+    goat_champion: goatWins,
+    invite_first_friend: refStats?.invitedCount ?? 0,
+    invite_three_friends: refStats?.invitedCount ?? 0,
+    friend_first_wins: refStats?.friendsWith3Wins ?? 0,
+    friend_campus_built: refStats?.friendsCampusBuilt ?? 0,
+    friend_elite_rise: refStats?.friendsElite ?? 0,
     recession: userClub && userClub.budget < 0 ? 1 : 0,
   };
 
-  let changed = false;
-  const updatedAchievements = career.achievements.map((ach) => {
+  let changed = backfilled;
+  let bonusCashEarned = 0;
+  let bonusBoostsEarned = 0;
+
+  const updatedAchievements = mergedAchievements.map((ach) => {
     const nextProgress = Math.max(ach.progress, progressMap[ach.id] ?? ach.progress);
     const newlyUnlocked = !ach.unlockedAt && nextProgress >= ach.target;
     if (newlyUnlocked) {
       changed = true;
+      bonusCashEarned += ach.rewardCash ?? 0;
+      bonusBoostsEarned += ach.rewardBoostShots ?? 0;
       onUnlock?.(ach.title);
       soundEngine.playAchievement();
       return {
@@ -377,19 +442,37 @@ function applyAchievementChecks(
   });
 
   if (!changed) return career;
-  return { ...career, achievements: updatedAchievements };
+
+  const nextClubs =
+    bonusCashEarned > 0
+      ? career.clubs.map((cl) =>
+          cl.id === career.userClubId ? { ...cl, budget: cl.budget + bonusCashEarned } : cl
+        )
+      : career.clubs;
+
+  return {
+    ...career,
+    clubs: nextClubs,
+    boostShots: (career.boostShots ?? 7) + bonusBoostsEarned,
+    achievements: updatedAchievements,
+  };
 }
 
 export default function App() {
   const { langCode, setLanguage, allLanguages, t } = useLanguage();
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [adminTestMode, setAdminTestMode] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [loginProviderTag, setLoginProviderTag] = useState<LoginProviderTag>('google');
   const [syncedAccount, setSyncedAccount] = useState<SyncedUserAccount | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsInitialTab, setFriendsInitialTab] = useState<FriendsDrawerTab>('friends');
   const [pendingFriendCount, setPendingFriendCount] = useState(0);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [pendingRefCode, setPendingRefCode] = useState<string | null>(() =>
+    capturePendingReferralCode()
+  );
   const [supportOpen, setSupportOpen] = useState(false);
   const [videoPerksOpen, setVideoPerksOpen] = useState(false);
   const [liveOpsModal, setLiveOpsModal] = useState<{ open: boolean; tab: LiveOpsTab }>({
@@ -933,7 +1016,7 @@ export default function App() {
 
   // Direct Login -> Dashboard Hub (no intermediate Resume page!)
   useEffect(() => {
-    if (!authReady || (!firebaseUser && !adminTestMode) || showCreateClubScreen) return;
+    if (!authReady || (!firebaseUser && !guestMode) || showCreateClubScreen) return;
     if (activeCareerId && savedCareers.some((c) => c.id === activeCareerId)) return;
 
     if (savedCareers.length > 0) {
@@ -944,7 +1027,7 @@ export default function App() {
     const rawName =
       firebaseUser?.displayName?.trim() ||
       firebaseUser?.email?.split('@')[0]?.trim() ||
-      'Coach Alex';
+      (guestMode ? 'Guest Manager' : 'Coach Alex');
     const cleanName = rawName.slice(0, 24);
     const starter = createNewCareer({
       managerName: cleanName,
@@ -968,7 +1051,7 @@ export default function App() {
     setSavedCareers([enriched]);
     setActiveCareerId(enriched.id);
     setActiveTab('overview');
-  }, [authReady, firebaseUser, adminTestMode, activeCareerId, savedCareers, showCreateClubScreen]);
+  }, [authReady, firebaseUser, guestMode, activeCareerId, savedCareers, showCreateClubScreen]);
 
   const userClub: Club | null = useMemo(
     () => (career ? career.clubs.find((c) => c.id === career.userClubId) ?? null : null),
@@ -1039,12 +1122,191 @@ export default function App() {
     };
   }, [firebaseUser, loginProviderTag, langCode, userClub?.name]);
 
+  // Auto-backfill any newly added achievements onto existing saved careers
+  useEffect(() => {
+    if (!career) return;
+    const expectedCount = createInitialAchievements().length;
+    if (career.achievements.length >= expectedCount) return;
+    updateCareer((c) => applyAchievementChecks(c));
+  }, [career?.id, career?.achievements.length, updateCareer]);
+
+  // Subscribe to invited friends' milestone progress (registered accounts only)
+  useEffect(() => {
+    if (!syncedAccount || guestMode) {
+      setReferrals([]);
+      return;
+    }
+    return subscribeMyReferrals(syncedAccount.uid, (list) => {
+      setReferrals(list);
+    });
+  }, [syncedAccount?.uid, guestMode]);
+
+  // Sync invited-friend stats into career achievements so Social Achievements unlock automatically
+  useEffect(() => {
+    if (!career || !syncedAccount || guestMode) return;
+    const invitedCount = referrals.length;
+    const friendsWith3Wins = referrals.filter((r) => r.matchesWon >= 3).length;
+    const friendsCampusBuilt = referrals.filter((r) => r.campusLevelSum >= 10).length;
+    const friendsElite = referrals.filter((r) => r.clubOvr >= 78 || r.topFourFinished).length;
+    const prev = career.referralStats;
+    if (
+      prev &&
+      prev.invitedCount === invitedCount &&
+      prev.friendsWith3Wins === friendsWith3Wins &&
+      prev.friendsCampusBuilt === friendsCampusBuilt &&
+      prev.friendsElite === friendsElite
+    ) {
+      return;
+    }
+    updateCareer((c) =>
+      applyAchievementChecks(
+        {
+          ...c,
+          referralStats: {
+            invitedCount,
+            friendsWith3Wins,
+            friendsCampusBuilt,
+            friendsElite,
+            redeemedByCode: c.referralStats?.redeemedByCode,
+            claimedBonusIds: c.referralStats?.claimedBonusIds ?? [],
+          },
+        },
+        (title) => showToast(`Achievement Unlocked: ${title}`, 'Reward credited to your club!')
+      )
+    );
+  }, [career?.id, syncedAccount?.uid, guestMode, referrals, updateCareer, showToast]);
+
+  // Sync our own non-PII milestone progress to /referrals/{myUid} if we joined via a friend's invite
+  useEffect(() => {
+    if (!syncedAccount || !career || !userClub || guestMode) return;
+    const campusSum = getCampusLevelSum(userClub);
+    const clubOvr = getClubAverageRating(userClub);
+    const sorted = sortLeagueTable(career.clubs);
+    const pos = sorted.findIndex((cl) => cl.id === userClub.id) + 1;
+    const topFourFinished =
+      career.trophyCabinet.length > 0 || (career.currentRound >= 10 && pos > 0 && pos <= 4);
+
+    void syncMyReferralProgress({
+      myUid: syncedAccount.uid,
+      myName: syncedAccount.displayName,
+      myClub: userClub.name,
+      matchesWon: career.manager.careerWins,
+      campusLevelSum: campusSum,
+      clubOvr,
+      topFourFinished,
+    });
+  }, [
+    syncedAccount?.uid,
+    syncedAccount?.displayName,
+    guestMode,
+    career?.manager.careerWins,
+    career?.currentRound,
+    career?.trophyCabinet.length,
+    userClub?.name,
+    userClub?.facilities,
+  ]);
+
+  const handleRedeemReferralCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; message: string }> => {
+      if (!syncedAccount || !career || !userClub || guestMode) {
+        return { ok: false, message: 'Sign in with a registered account to redeem an invite code.' };
+      }
+      const campusSum = getCampusLevelSum(userClub);
+      const clubOvr = getClubAverageRating(userClub);
+      const res = await redeemReferralCode({
+        myUid: syncedAccount.uid,
+        myName: syncedAccount.displayName,
+        myClub: userClub.name,
+        rawCode,
+        matchesWon: career.manager.careerWins,
+        campusLevelSum: campusSum,
+        clubOvr,
+        topFourFinished: career.trophyCabinet.length > 0,
+      });
+
+      if (res.ok) {
+        const cleanCode = rawCode.trim().toUpperCase();
+        setPendingRefCode(null);
+        clearPendingReferralCode();
+        updateCareer((c) => ({
+          ...c,
+          clubs: c.clubs.map((cl) =>
+            cl.id === c.userClubId
+              ? { ...cl, budget: cl.budget + REFERRAL_WELCOME_BONUS.cash }
+              : cl
+          ),
+          boostShots: (c.boostShots ?? 7) + REFERRAL_WELCOME_BONUS.boostShots,
+          referralStats: {
+            invitedCount: c.referralStats?.invitedCount ?? 0,
+            friendsWith3Wins: c.referralStats?.friendsWith3Wins ?? 0,
+            friendsCampusBuilt: c.referralStats?.friendsCampusBuilt ?? 0,
+            friendsElite: c.referralStats?.friendsElite ?? 0,
+            redeemedByCode: cleanCode,
+            claimedBonusIds: c.referralStats?.claimedBonusIds ?? [],
+          },
+        }));
+        soundEngine.playAchievement();
+        showToast(
+          'Invite Welcome Bonus Claimed!',
+          `+€1.5M Cash & +${REFERRAL_WELCOME_BONUS.boostShots} Boost Shots credited.`
+        );
+      } else if (res.alreadyRedeemed) {
+        setPendingRefCode(null);
+        clearPendingReferralCode();
+      }
+      return { ok: res.ok, message: res.message };
+    },
+    [syncedAccount, career, userClub, guestMode, updateCareer, showToast]
+  );
+
+  // Auto-redeem a ?ref=CODE invite link right after a new user signs in
+  useEffect(() => {
+    if (!pendingRefCode || !syncedAccount || !career || !userClub || guestMode) return;
+    if (career.referralStats?.redeemedByCode) {
+      setPendingRefCode(null);
+      clearPendingReferralCode();
+      return;
+    }
+    if (pendingRefCode.toUpperCase() === syncedAccount.friendCode.toUpperCase()) {
+      setPendingRefCode(null);
+      clearPendingReferralCode();
+      return;
+    }
+    void handleRedeemReferralCode(pendingRefCode);
+  }, [pendingRefCode, syncedAccount?.uid, career?.id, userClub?.id, guestMode, handleRedeemReferralCode]);
+
+  const handleClaimReferralMilestone = useCallback(
+    (bonusKey: string, cash: number, boostShots: number, label: string) => {
+      if (!career) return;
+      if (career.referralStats?.claimedBonusIds?.includes(bonusKey)) return;
+      updateCareer((c) => ({
+        ...c,
+        clubs: c.clubs.map((cl) =>
+          cl.id === c.userClubId ? { ...cl, budget: cl.budget + cash } : cl
+        ),
+        boostShots: (c.boostShots ?? 7) + boostShots,
+        referralStats: {
+          invitedCount: c.referralStats?.invitedCount ?? 0,
+          friendsWith3Wins: c.referralStats?.friendsWith3Wins ?? 0,
+          friendsCampusBuilt: c.referralStats?.friendsCampusBuilt ?? 0,
+          friendsElite: c.referralStats?.friendsElite ?? 0,
+          redeemedByCode: c.referralStats?.redeemedByCode,
+          claimedBonusIds: [...(c.referralStats?.claimedBonusIds ?? []), bonusKey],
+        },
+      }));
+      soundEngine.playAchievement();
+      showToast('Friend Referral Bonus Claimed!', `${label}: +${formatMoney(cash)} & +${boostShots} Boosts`);
+    },
+    [career, updateCareer, showToast]
+  );
+
   const handleSignOut = async () => {
     try {
       if (firebaseUser) {
         await signOut(auth);
       }
-      setAdminTestMode(false);
+      setGuestMode(false);
+      setSyncedAccount(null);
       setAdminModalOpen(false);
       setFriendsOpen(false);
       setSupportOpen(false);
@@ -1055,18 +1317,12 @@ export default function App() {
     }
   };
 
-  const effectiveSupportAccount: SyncedUserAccount | null =
-    syncedAccount ??
-    (adminTestMode
-      ? {
-          uid: 'admin_test_local',
-          displayName: 'Admin Tester',
-          friendCode: 'CLADMIN',
-          provider: 'email',
-          email: 'devilz4thewin@gmail.com',
-          isAdmin: true,
-        }
-      : null);
+  const handlePromptSignInFromGuest = () => {
+    setFriendsOpen(false);
+    setGuestMode(false);
+  };
+
+  const effectiveSupportAccount: SyncedUserAccount | null = guestMode ? null : syncedAccount;
 
   const handleRunAdminAction = (action: AdminTestAction) => {
     if (!career || !userClub) return;
@@ -4106,13 +4362,14 @@ export default function App() {
     );
   }
 
-  if (!firebaseUser && !adminTestMode) {
+  if (!firebaseUser && !guestMode) {
     return (
       <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
         <div className="flex-1 min-h-0 overflow-y-auto">
           <AuthScreen
             onProviderSelected={setLoginProviderTag}
-            onAdminTestBypass={() => setAdminTestMode(true)}
+            onGuestMode={() => setGuestMode(true)}
+            pendingReferralCode={pendingRefCode}
           />
         </div>
       </div>
@@ -4132,33 +4389,36 @@ export default function App() {
       <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
         <div className="h-11 px-4 border-b border-slate-800/80 bg-[#0E151D] flex items-center justify-between gap-3 shrink-0">
           <div className="text-xs font-mono text-slate-300 truncate">
-            {effectiveSupportAccount?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email ?? 'Admin Tester'}
+            {syncedAccount?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email ?? 'Guest Manager'}
             {syncedAccount?.friendCode ? (
               <span className="text-emerald-400 ml-2">#{syncedAccount.friendCode}</span>
-            ) : adminTestMode ? (
-              <span className="text-amber-400 ml-2">ADMIN TEST</span>
+            ) : guestMode ? (
+              <span className="text-amber-400 ml-2">GUEST MODE · NO CHAT</span>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
             <MusicControlWidget compact />
-            <button
-              type="button"
-              onClick={() => setAdminModalOpen(true)}
-              className="px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1"
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>Admin</span>
-            </button>
-            {syncedAccount && (
+            {syncedAccount?.isAdmin && (
               <button
                 type="button"
-                onClick={() => setFriendsOpen(true)}
-                className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+                onClick={() => setAdminModalOpen(true)}
+                className="px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1"
               >
-                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{t.friendsBtn}</span>
+                <Shield className="w-3.5 h-3.5" />
+                <span>Admin</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setFriendsInitialTab('friends');
+                setFriendsOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{t.friendsBtn}</span>
+            </button>
             {effectiveSupportAccount && (
               <button
                 type="button"
@@ -4208,7 +4468,7 @@ export default function App() {
           </Suspense>
         </div>
         <Suspense fallback={null}>
-          {adminModalOpen && (
+          {syncedAccount?.isAdmin && adminModalOpen && (
             <AdminTestModal
               open
               hasActiveCareer={false}
@@ -4216,14 +4476,23 @@ export default function App() {
               onRunAction={handleRunAdminAction}
             />
           )}
-          {syncedAccount && friendsOpen && (
+          {friendsOpen && (
             <FriendsChatDrawer
               open
-              account={syncedAccount}
+              initialTab={friendsInitialTab}
+              account={guestMode ? null : syncedAccount}
+              isGuestMode={guestMode}
               currentClubName="Free Agent"
+              referrals={referrals}
+              claimedReferralBonusIds={[]}
+              hasRedeemedReferral={false}
               onClose={() => setFriendsOpen(false)}
+              onPromptSignIn={handlePromptSignInFromGuest}
               onUnreadCountChange={setPendingFriendCount}
               onBlockedUidsChange={setBlockedUids}
+              onPolicyChanged={(policy: FriendRequestPolicy) =>
+                setSyncedAccount((prev) => (prev ? { ...prev, friendRequestPolicy: policy } : prev))
+              }
             />
           )}
           {effectiveSupportAccount && supportOpen && (
@@ -4466,17 +4735,31 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Temporary Admin Testing Button */}
-              <button
-                type="button"
-                disabled={Boolean(activeMatchFixture)}
-                onClick={() => setAdminModalOpen(true)}
-                title="Admin Test Controls"
-                className="px-2 py-1.5 rounded-md border border-[#FF2800]/50 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
-              >
-                <Shield className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Admin</span>
-              </button>
+              {/* Guest Mode Upgrade Button */}
+              {guestMode && (
+                <button
+                  type="button"
+                  onClick={handlePromptSignInFromGuest}
+                  title="Guest Mode (No Chat). Click to sign in or register and keep your club progress."
+                  className="px-2.5 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <span>Guest · Sign In</span>
+                </button>
+              )}
+
+              {/* Verified Admin Controls (strictly gated to verified admin account) */}
+              {syncedAccount?.isAdmin && (
+                <button
+                  type="button"
+                  disabled={Boolean(activeMatchFixture)}
+                  onClick={() => setAdminModalOpen(true)}
+                  title="Admin Test Controls"
+                  className="px-2 py-1.5 rounded-md border border-[#FF2800]/50 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Admin</span>
+                </button>
+              )}
 
               {/* Video Perks Hub Button */}
               <button
@@ -4493,23 +4776,28 @@ export default function App() {
                 )}
               </button>
 
-              {/* Friends & Real-Time Chat Button */}
-              {syncedAccount && (
-                <button
-                  type="button"
-                  onClick={() => setFriendsOpen(true)}
-                  title={t.friendsTitle}
-                  className="relative px-2 py-1.5 rounded-md border border-[#1B2D52] bg-[#0D1629] text-slate-200 hover:border-[#0088FF] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                  <span className="hidden lg:inline">{t.friendsBtn}</span>
-                  {pendingFriendCount > 0 && (
-                    <span className="w-4 h-4 rounded-full bg-[#FF2800] text-white text-[10px] font-bold flex items-center justify-center">
-                      {pendingFriendCount}
-                    </span>
-                  )}
-                </button>
-              )}
+              {/* Friends, Invite & Moderated Chat Button (shows locked Guest view if guestMode) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFriendsInitialTab('friends');
+                  setFriendsOpen(true);
+                }}
+                title={guestMode ? 'Chat is locked in Guest Mode — Sign in to unlock' : t.friendsTitle}
+                className={`relative px-2 py-1.5 rounded-md border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  guestMode
+                    ? 'border-amber-500/35 bg-[#0D1629] text-amber-200/80 hover:border-amber-400'
+                    : 'border-[#1B2D52] bg-[#0D1629] text-slate-200 hover:border-[#0088FF]'
+                }`}
+              >
+                <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${guestMode ? 'text-amber-400' : 'text-[#38BDF8]'}`} />
+                <span className="hidden lg:inline">{t.friendsBtn}</span>
+                {!guestMode && pendingFriendCount > 0 && (
+                  <span className="w-4 h-4 rounded-full bg-[#FF2800] text-white text-[10px] font-bold flex items-center justify-center">
+                    {pendingFriendCount}
+                  </span>
+                )}
+              </button>
 
               {/* Multilingual AI Support Desk Button */}
               {effectiveSupportAccount && (
@@ -4747,6 +5035,11 @@ export default function App() {
                     onOpenFriendlyPicker={() => setFriendlyPickerOpen(true)}
                     onStartGoatMatch={handleStartGoatMatch}
                     onClaimGoatRewards={handleClaimGoatRewards}
+                    invitedFriendsCount={referrals.length}
+                    onOpenInviteFriends={() => {
+                      setFriendsInitialTab('invite');
+                      setFriendsOpen(true);
+                    }}
                   />
                 )}
               </Suspense>
@@ -4860,16 +5153,25 @@ export default function App() {
           />
         )}
 
-        {syncedAccount && (
-          <FriendsChatDrawer
-            open={friendsOpen}
-            account={syncedAccount}
-            currentClubName={userClub.name}
-            onClose={() => setFriendsOpen(false)}
-            onUnreadCountChange={setPendingFriendCount}
-            onBlockedUidsChange={setBlockedUids}
-          />
-        )}
+        <FriendsChatDrawer
+          open={friendsOpen}
+          initialTab={friendsInitialTab}
+          account={guestMode ? null : syncedAccount}
+          isGuestMode={guestMode}
+          currentClubName={userClub.name}
+          referrals={referrals}
+          claimedReferralBonusIds={career.referralStats?.claimedBonusIds ?? []}
+          hasRedeemedReferral={Boolean(career.referralStats?.redeemedByCode)}
+          onClose={() => setFriendsOpen(false)}
+          onPromptSignIn={handlePromptSignInFromGuest}
+          onUnreadCountChange={setPendingFriendCount}
+          onBlockedUidsChange={setBlockedUids}
+          onPolicyChanged={(policy: FriendRequestPolicy) =>
+            setSyncedAccount((prev) => (prev ? { ...prev, friendRequestPolicy: policy } : prev))
+          }
+          onRedeemReferralCode={handleRedeemReferralCode}
+          onClaimReferralMilestone={handleClaimReferralMilestone}
+        />
 
         {logoMakerOpen && (
           <LogoMakerModal
@@ -4912,7 +5214,7 @@ export default function App() {
           />
         )}
 
-        {adminModalOpen && (
+        {syncedAccount?.isAdmin && adminModalOpen && (
           <AdminTestModal
             open
             hasActiveCareer

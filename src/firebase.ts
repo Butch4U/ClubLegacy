@@ -85,6 +85,7 @@ async function testConnection() {
 void testConnection();
 
 export type LoginProviderTag = 'google' | 'google_play' | 'email';
+export type FriendRequestPolicy = 'everyone' | 'contacts_only' | 'none';
 
 export function deriveFriendCode(uid: string): string {
   const clean = uid.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
@@ -103,6 +104,27 @@ export interface SyncedUserAccount {
   provider: LoginProviderTag;
   email: string;
   isAdmin: boolean;
+  friendRequestPolicy: FriendRequestPolicy;
+}
+
+function normalizeFriendPolicy(val: unknown): FriendRequestPolicy {
+  if (val === 'contacts_only' || val === 'none') return val;
+  return 'everyone';
+}
+
+export async function updateFriendRequestPolicy(
+  uid: string,
+  policy: FriendRequestPolicy
+): Promise<void> {
+  const publicDocRef = doc(db, 'publicProfiles', uid);
+  try {
+    await updateDoc(publicDocRef, {
+      friendRequestPolicy: policy,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `publicProfiles/${uid}`);
+  }
 }
 
 export async function ensureUserProfiles(
@@ -121,10 +143,11 @@ export async function ensureUserProfiles(
 
   const userDocRef = doc(db, 'users', uid);
   const publicDocRef = doc(db, 'publicProfiles', uid);
-  const codeDocRef = doc(db, 'friendCodes', friendCode);
 
   let existingFriendCode = friendCode;
+  let existingPolicy: FriendRequestPolicy = 'everyone';
 
+  // Data Minimization: store ONLY essential account sign-in fields on users/{uid}
   try {
     const snap = await getDoc(userDocRef);
     if (!snap.exists()) {
@@ -165,14 +188,17 @@ export async function ensureUserProfiles(
         clubName: safeClubName,
         clubOvr: Math.max(0, Math.min(120, Math.round(clubOvr))),
         providerTag: provider,
+        friendRequestPolicy: 'everyone',
         updatedAt: serverTimestamp(),
       });
     } else {
+      existingPolicy = normalizeFriendPolicy(pubSnap.data().friendRequestPolicy);
       await updateDoc(publicDocRef, {
         displayName,
         clubName: safeClubName,
         clubOvr: Math.max(0, Math.min(120, Math.round(clubOvr))),
         providerTag: provider,
+        friendRequestPolicy: existingPolicy,
         updatedAt: serverTimestamp(),
       });
     }
@@ -208,5 +234,6 @@ export async function ensureUserProfiles(
     provider,
     email,
     isAdmin,
+    friendRequestPolicy: existingPolicy,
   };
 }

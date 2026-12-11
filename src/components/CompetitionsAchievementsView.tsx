@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, Ban, Crown, Globe, Handshake, Lock, RefreshCw, Swords, Trophy, Wifi } from 'lucide-react';
+import { Award, Ban, Crown, Gift, Globe, Handshake, Lock, RefreshCw, Swords, Trophy, Users, Wifi } from 'lucide-react';
 import { getClubAverageRating, sortLeagueTable } from '../data/clubGenerator';
 import {
   GoatDailyOpponent,
@@ -17,7 +17,7 @@ import {
   OnlineDivisionMeta,
   OnlineMatchRecord,
 } from '../services/onlineLeague';
-import { CareerState, OnlineLeagueKey } from '../types/game';
+import { AchievementCategory, CareerState, OnlineLeagueKey } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 import { GoatLeaguePanel } from './GoatLeaguePanel';
 
@@ -39,6 +39,8 @@ interface CompetitionsAchievementsViewProps {
   onOpenFriendlyPicker?: () => void;
   onStartGoatMatch?: (opponent: GoatDailyOpponent) => void;
   onClaimGoatRewards?: (rank: number, reward: GoatRewardTier, unlockTitanWing: boolean) => void;
+  onOpenInviteFriends?: () => void;
+  invitedFriendsCount?: number;
 }
 
 export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsViewProps> = ({
@@ -57,8 +59,11 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
   onOpenFriendlyPicker,
   onStartGoatMatch,
   onClaimGoatRewards,
+  onOpenInviteFriends,
+  invitedFriendsCount = 0,
 }) => {
   const [subTab, setSubTab] = useState<CompetitionsSubTab>(initialSubTab ?? 'table');
+  const [achCategoryFilter, setAchCategoryFilter] = useState<'All' | AchievementCategory>('All');
 
   useEffect(() => {
     if (initialSubTab) {
@@ -647,7 +652,37 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
 
       {/* Achievements & Trophy Cabinet */}
       {subTab === 'achievements' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          {/* Invite a Friend & Social Achievements Banner */}
+          {onOpenInviteFriends && (
+            <section className="rounded-xl border border-amber-500/40 bg-gradient-to-r from-amber-500/12 via-[#0D1629] to-emerald-500/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
+                  <Gift className="w-5 h-5 text-amber-300" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-white flex items-center gap-2">
+                    <span>Invite Friends &amp; Unlock Social Achievements</span>
+                    <span className="text-[11px] font-mono text-emerald-300">
+                      {invitedFriendsCount} Invited
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                    Earn <strong className="text-emerald-300">+€3M &amp; +5 Boosts</strong> when a friend joins, plus milestone bonuses and Social Achievements as their club wins matches and climbs the rankings.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenInviteFriends}
+                className="px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Invite Friends</span>
+              </button>
+            </section>
+          )}
+
           {career.trophyCabinet.length > 0 && (
             <section className="rounded-xl border border-amber-500/30 bg-[#0D1629] p-5 space-y-3">
               <div className="flex items-center gap-2 text-base font-semibold text-amber-400">
@@ -667,68 +702,133 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
             </section>
           )}
 
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {career.achievements.map((ach) => {
-              const unlocked = Boolean(ach.unlockedAt);
-              const pct = Math.min(100, Math.round((ach.progress / ach.target) * 100));
-              const hiddenSecret = ach.secret && !unlocked;
-
-              return (
-                <div
-                  key={ach.id}
-                  className={`rounded-xl border p-4 flex items-start gap-4 ${
-                    unlocked
-                      ? 'border-[#0088FF]/55 bg-[#0D1629]'
-                      : 'border-[#1B2D52] bg-[#0D1629]/60'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 border ${
-                      unlocked
-                        ? 'bg-[#0088FF]/15 border-[#0088FF]/45 text-[#38BDF8]'
-                        : 'bg-[#060B16] border-[#1B2D52] text-slate-500'
+          {/* Category Filter Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                ['All', 'Career', 'Matchday', 'Campus', 'Transfers', 'Development', 'Social'] as const
+              ).map((cat) => {
+                const count =
+                  cat === 'All'
+                    ? career.achievements.length
+                    : career.achievements.filter((a) => a.category === cat).length;
+                const active = achCategoryFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setAchCategoryFilter(cat)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'border-[#0088FF] bg-[#0088FF]/20 text-white'
+                        : 'border-[#1B2D52] bg-[#0D1629] text-slate-400 hover:text-white'
                     }`}
                   >
-                    {unlocked ? <Award className="w-5 h-5" /> : <Lock className="w-4 h-4" />}
-                  </div>
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-xs font-mono text-slate-400">
+              Unlocked:{' '}
+              <strong className="text-emerald-400">
+                {career.achievements.filter((a) => Boolean(a.unlockedAt)).length} /{' '}
+                {career.achievements.length}
+              </strong>
+            </div>
+          </div>
 
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-sm font-semibold text-white truncate">
-                        {hiddenSecret ? 'Secret Achievement' : ach.title}
-                      </div>
-                      <span
-                        className={`text-xs font-mono shrink-0 ${
-                          ach.rarity === 'Ultra Rare'
-                            ? 'text-amber-400'
-                            : ach.rarity === 'Rare'
-                            ? 'text-[#38BDF8]'
-                            : 'text-[#FF5733]'
-                        }`}
-                      >
-                        {ach.rarity}
-                      </span>
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {career.achievements
+              .filter((ach) => achCategoryFilter === 'All' || ach.category === achCategoryFilter)
+              .map((ach) => {
+                const unlocked = Boolean(ach.unlockedAt);
+                const pct = Math.min(100, Math.round((ach.progress / ach.target) * 100));
+                const hiddenSecret = ach.secret && !unlocked;
+
+                return (
+                  <div
+                    key={ach.id}
+                    className={`rounded-xl border p-4 flex items-start gap-4 ${
+                      unlocked
+                        ? 'border-[#0088FF]/55 bg-[#0D1629]'
+                        : ach.category === 'Social'
+                        ? 'border-amber-500/30 bg-[#0D1629]/70'
+                        : 'border-[#1B2D52] bg-[#0D1629]/60'
+                    }`}
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 border ${
+                        unlocked
+                          ? 'bg-[#0088FF]/15 border-[#0088FF]/45 text-[#38BDF8]'
+                          : ach.category === 'Social'
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                          : 'bg-[#060B16] border-[#1B2D52] text-slate-500'
+                      }`}
+                    >
+                      {unlocked ? (
+                        <Award className="w-5 h-5" />
+                      ) : ach.category === 'Social' ? (
+                        <Users className="w-4 h-4" />
+                      ) : (
+                        <Lock className="w-4 h-4" />
+                      )}
                     </div>
 
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                      {hiddenSecret ? 'Play more seasons and manage your club finances to reveal.' : ach.description}
-                    </p>
-
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      <div className="flex-1 h-1.5 bg-[#060B16] rounded-full overflow-hidden">
-                        <div
-                          className={`h-full ${unlocked ? 'bg-gradient-to-r from-[#0088FF] to-[#FF2800]' : 'bg-slate-600'}`}
-                          style={{ width: `${unlocked ? 100 : pct}%` }}
-                        />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-sm font-semibold text-white truncate">
+                          {hiddenSecret ? 'Secret Achievement' : ach.title}
+                        </div>
+                        <span
+                          className={`text-xs font-mono shrink-0 ${
+                            ach.rarity === 'Ultra Rare'
+                              ? 'text-amber-400'
+                              : ach.rarity === 'Rare'
+                              ? 'text-[#38BDF8]'
+                              : 'text-[#FF5733]'
+                          }`}
+                        >
+                          {ach.rarity}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
-                        {unlocked ? 'Earned' : `${Math.min(ach.progress, ach.target)} / ${ach.target}`}
-                      </span>
+
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        {hiddenSecret
+                          ? 'Play more seasons and manage your club finances to reveal.'
+                          : ach.description}
+                      </p>
+
+                      {(ach.rewardCash || ach.rewardBoostShots) && !hiddenSecret && (
+                        <div className="text-[11px] font-mono text-emerald-400">
+                          Reward:{' '}
+                          {ach.rewardCash ? `+€${(ach.rewardCash / 1_000_000).toFixed(1)}M` : ''}
+                          {ach.rewardCash && ach.rewardBoostShots ? ' · ' : ''}
+                          {ach.rewardBoostShots ? `+${ach.rewardBoostShots} Boosts` : ''}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <div className="flex-1 h-1.5 bg-[#060B16] rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${
+                              unlocked
+                                ? 'bg-gradient-to-r from-[#0088FF] to-[#FF2800]'
+                                : 'bg-slate-600'
+                            }`}
+                            style={{ width: `${unlocked ? 100 : pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
+                          {unlocked
+                            ? 'Earned'
+                            : `${Math.min(ach.progress, ach.target)} / ${ach.target}`}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </section>
         </div>
       )}

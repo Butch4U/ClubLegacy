@@ -467,16 +467,26 @@ export interface AcademyProspect {
   trait: string;
 }
 
+export type AchievementCategory =
+  | 'Career'
+  | 'Matchday'
+  | 'Transfers'
+  | 'Development'
+  | 'Campus'
+  | 'Social';
+
 export interface Achievement {
   id: string;
   title: string;
   description: string;
-  category: 'Career' | 'Matchday' | 'Transfers' | 'Development';
+  category: AchievementCategory;
   rarity: 'Uncommon' | 'Rare' | 'Ultra Rare';
   target: number;
   progress: number;
   unlockedAt?: string;
   secret?: boolean;
+  rewardCash?: number;
+  rewardBoostShots?: number;
 }
 
 export interface FinancialEntry {
@@ -573,6 +583,14 @@ export interface CareerState {
   campusUpgradeDiscountPct?: number;
   unlockedRareEmblems?: CrestEmblem[];
   goatLeague?: GoatLeagueState;
+  referralStats?: {
+    invitedCount: number;
+    friendsWith3Wins: number;
+    friendsCampusBuilt: number;
+    friendsElite: number;
+    redeemedByCode?: string;
+    claimedBonusIds: string[];
+  };
 }
 
 export interface PresetClubOption {

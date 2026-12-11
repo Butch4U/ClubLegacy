@@ -1,5 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Ban,
+  Check,
+  Copy,
+  Gift,
+  Lock,
+  MessageSquare,
+  Send,
+  Settings2,
+  Share2,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
   addDoc,
   collection,
   deleteDoc,
@@ -11,42 +32,74 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import {
-  Ban,
-  Check,
-  Copy,
-  MessageSquare,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
-  UserCheck,
-  UserMinus,
-  UserPlus,
-  Users,
-  X,
-} from 'lucide-react';
+  db,
+  FriendRequestPolicy,
+  makePairId,
+  SyncedUserAccount,
+  updateFriendRequestPolicy,
+} from '../firebase';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
-  db,
-  handleFirestoreError,
-  makePairId,
-  OperationType,
-  SyncedUserAccount,
-} from '../firebase';
-import { validateCleanText } from '../utils/contentFilter';
+  inspectIncomingChatMessage,
+  moderateChatMessage,
+} from '../utils/contentFilter';
+import {
+  buildInviteLink,
+  REFERRAL_MILESTONES,
+  REFERRAL_WELCOME_BONUS,
+  ReferralRecord,
+} from '../services/referrals';
+
+const PROFANITY_PREF_KEY = 'club_legacy_profanity_filter_v1';
+
+export type FriendsDrawerTab = 'friends' | 'requests' | 'invite' | 'safety' | 'chat';
+
+interface FriendsChatDrawerProps {
+  open: boolean;
+  initialTab?: FriendsDrawerTab;
+  account: SyncedUserAccount | null;
+  isGuestMode?: boolean;
+  currentClubName: string;
+  referrals: ReferralRecord[];
+  claimedReferralBonusIds: string[];
+  hasRedeemedReferral: boolean;
+  onClose: () => void;
+  onPromptSignIn?: () => void;
+  onUnreadCountChange?: (count: number) => void;
+  onBlockedUidsChange?: (blocked: Set<string>) => void;
+  onPolicyChanged?: (policy: FriendRequestPolicy) => void;
+  onRedeemReferralCode?: (code: string) => Promise<{ ok: boolean; message: string }>;
+  onClaimReferralMilestone?: (
+    bonusKey: string,
+    cash: number,
+    boostShots: number,
+    label: string
+  ) => void;
+}
 
 interface FriendRequestDoc {
   id: string;
   fromUid: string;
-  toUid: string;
   fromName: string;
-  toName: string;
   fromClub: string;
+  toUid: string;
+  toName: string;
   toClub: string;
   status: 'pending' | 'accepted' | 'declined';
+  viaCode?: boolean;
+}
+
+interface ChatMessageDoc {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  createdAt?: Timestamp | null;
 }
 
 interface UserBlockDoc {
@@ -57,435 +110,583 @@ interface UserBlockDoc {
   blockedName: string;
 }
 
-interface ChatMessageDoc {
-  id: string;
-  senderUid: string;
-  senderName: string;
-  text: string;
-  createdAt?: { toDate?: () => Date } | null;
-}
-
-interface FriendsChatDrawerProps {
-  open: boolean;
-  account: SyncedUserAccount;
-  currentClubName: string;
-  onClose: () => void;
-  onUnreadCountChange?: (count: number) => void;
-  onBlockedUidsChange?: (uids: Set<string>) => void;
+function formatMoneyShort(amount: number): string {
+  if (amount >= 1_000_000) return `€${(amount / 1_000_000).toFixed(amount % 1_000_000 === 0 ? 0 : 1)}M`;
+  return `€${Math.round(amount / 1000)}K`;
 }
 
 export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
   open,
+  initialTab,
   account,
+  isGuestMode = false,
   currentClubName,
+  referrals,
+  claimedReferralBonusIds,
+  hasRedeemedReferral,
   onClose,
+  onPromptSignIn,
   onUnreadCountChange,
   onBlockedUidsChange,
+  onPolicyChanged,
+  onRedeemReferralCode,
+  onClaimReferralMilestone,
 }) => {
   const { t } = useLanguage();
-  const [incomingReqs, setIncomingReqs] = useState<FriendRequestDoc[]>([]);
-  const [outgoingReqs, setOutgoingReqs] = useState<FriendRequestDoc[]>([]);
-  const [blocksByMe, setBlocksByMe] = useState<UserBlockDoc[]>([]);
-  const [blocksAgainstMe, setBlocksAgainstMe] = useState<UserBlockDoc[]>([]);
-
+  const [tab, setTab] = useState<FriendsDrawerTab>('friends');
   const [friendCodeInput, setFriendCodeInput] = useState('');
-  const [addFeedback, setAddFeedback] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
+  const [busy, setBusy] = useState(false);
 
+  // Referral redemption state
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemBusy, setRedeemBusy] = useState(false);
+  const [redeemFeedback, setRedeemFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  // Safety & Moderator state
+  const [profanityFilterEnabled, setProfanityFilterEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem(PROFANITY_PREF_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [friendPolicy, setFriendPolicy] = useState<FriendRequestPolicy>(
+    account?.friendRequestPolicy ?? 'everyone'
+  );
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [moderatorWarning, setModeratorWarning] = useState<{
+    severity: 'illegal' | 'profanity';
+    title: string;
+    message: string;
+  } | null>(null);
+  const [safetyStrikes, setSafetyStrikes] = useState(0);
+
+  // Firestore social state (backed by friendRequests/{pairId}, chats/{pairId}, userBlocks/{pairId})
+  const [incomingAll, setIncomingAll] = useState<FriendRequestDoc[]>([]);
+  const [outgoingAll, setOutgoingAll] = useState<FriendRequestDoc[]>([]);
+  const [blocks, setBlocks] = useState<UserBlockDoc[]>([]);
   const [activeFriendUid, setActiveFriendUid] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
-  const [draftText, setDraftText] = useState('');
-  const [chatError, setChatError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const chatBottomRef = useRef<HTMLDivElement>(null);
 
-  const [pendingBlockTarget, setPendingBlockTarget] = useState<{
-    uid: string;
-    name: string;
-    pairId: string;
-  } | null>(null);
-  const [blockingBusy, setBlockingBusy] = useState(false);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const isLockedGuest = isGuestMode || !account;
 
-  // Real-time listeners for friend requests AND bidirectional userBlocks
   useEffect(() => {
-    const uid = account.uid;
-    if (!uid) return;
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
 
-    const qIn = query(collection(db, 'friendRequests'), where('toUid', '==', uid), limit(50));
-    const qOut = query(collection(db, 'friendRequests'), where('fromUid', '==', uid), limit(50));
-    const qBlockOut = query(collection(db, 'userBlocks'), where('blockerUid', '==', uid), limit(50));
-    const qBlockIn = query(collection(db, 'userBlocks'), where('blockedUid', '==', uid), limit(50));
+  useEffect(() => {
+    if (account?.friendRequestPolicy) {
+      setFriendPolicy(account.friendRequestPolicy);
+    }
+  }, [account?.friendRequestPolicy]);
+
+  const handleToggleProfanityFilter = (nextVal: boolean) => {
+    setProfanityFilterEnabled(nextVal);
+    try {
+      window.localStorage.setItem(PROFANITY_PREF_KEY, String(nextVal));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSaveFriendPolicy = async (nextPolicy: FriendRequestPolicy) => {
+    if (!account) return;
+    setFriendPolicy(nextPolicy);
+    setSavingPolicy(true);
+    try {
+      await updateFriendRequestPolicy(account.uid, nextPolicy);
+      onPolicyChanged?.(nextPolicy);
+      setStatusMsg({
+        type: 'ok',
+        text:
+          nextPolicy === 'everyone'
+            ? 'Friend requests open to everyone.'
+            : nextPolicy === 'contacts_only'
+            ? 'Only known contacts with your Friend Code can send requests.'
+            : 'All incoming friend requests are now turned off.',
+      });
+    } catch {
+      setStatusMsg({ type: 'err', text: 'Could not update privacy setting right now.' });
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  // Subscribe to blocks (ONLY when signed in as registered user)
+  useEffect(() => {
+    if (isLockedGuest || !account) {
+      setBlocks([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'userBlocks'),
+      where('blockerUid', '==', account.uid),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: UserBlockDoc[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<UserBlockDoc, 'id'>),
+        }));
+        setBlocks(list);
+        onBlockedUidsChange?.(new Set(list.map((b) => b.blockedUid)));
+      },
+      (err) => console.error('Block list error:', err)
+    );
+    return () => unsub();
+  }, [account?.uid, isLockedGuest, onBlockedUidsChange]);
+
+  const blockedSet = useMemo(() => new Set(blocks.map((b) => b.blockedUid)), [blocks]);
+
+  // Subscribe to all incoming & outgoing friendRequests (covers pending requests AND accepted friendships)
+  useEffect(() => {
+    if (isLockedGuest || !account) {
+      setIncomingAll([]);
+      setOutgoingAll([]);
+      return;
+    }
+    const qIn = query(
+      collection(db, 'friendRequests'),
+      where('toUid', '==', account.uid),
+      limit(60)
+    );
+    const qOut = query(
+      collection(db, 'friendRequests'),
+      where('fromUid', '==', account.uid),
+      limit(60)
+    );
 
     const unsubIn = onSnapshot(
       qIn,
       (snap) => {
-        setIncomingReqs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequestDoc, 'id'>) }))
-        );
+        const list: FriendRequestDoc[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<FriendRequestDoc, 'id'>),
+        }));
+        setIncomingAll(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+      (err) => console.error('Incoming requests error:', err)
     );
 
     const unsubOut = onSnapshot(
       qOut,
       (snap) => {
-        setOutgoingReqs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequestDoc, 'id'>) }))
-        );
+        const list: FriendRequestDoc[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<FriendRequestDoc, 'id'>),
+        }));
+        setOutgoingAll(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
-    );
-
-    const unsubBlockOut = onSnapshot(
-      qBlockOut,
-      (snap) => {
-        setBlocksByMe(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserBlockDoc, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'userBlocks')
-    );
-
-    const unsubBlockIn = onSnapshot(
-      qBlockIn,
-      (snap) => {
-        setBlocksAgainstMe(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserBlockDoc, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'userBlocks')
+      (err) => console.error('Outgoing requests error:', err)
     );
 
     return () => {
       unsubIn();
       unsubOut();
-      unsubBlockOut();
-      unsubBlockIn();
     };
-  }, [account.uid]);
+  }, [account?.uid, isLockedGuest]);
 
-  const allBlockedUids = useMemo(() => {
-    const set = new Set<string>();
-    for (const b of blocksByMe) set.add(b.blockedUid);
-    for (const b of blocksAgainstMe) set.add(b.blockerUid);
-    return set;
-  }, [blocksByMe, blocksAgainstMe]);
-
-  useEffect(() => {
-    onBlockedUidsChange?.(allBlockedUids);
-  }, [allBlockedUids, onBlockedUidsChange]);
-
-  const pendingIncoming = useMemo(
-    () => incomingReqs.filter((r) => r.status === 'pending' && !allBlockedUids.has(r.fromUid)),
-    [incomingReqs, allBlockedUids]
+  const visibleIncoming = useMemo(
+    () =>
+      incomingAll.filter((r) => r.status === 'pending' && !blockedSet.has(r.fromUid)),
+    [incomingAll, blockedSet]
   );
 
-  const pendingOutgoing = useMemo(
-    () => outgoingReqs.filter((r) => r.status === 'pending' && !allBlockedUids.has(r.toUid)),
-    [outgoingReqs, allBlockedUids]
+  const outgoingRequests = useMemo(
+    () => outgoingAll.filter((r) => r.status === 'pending'),
+    [outgoingAll]
   );
 
-  const friends = useMemo(() => {
-    const map = new Map<string, { pairId: string; uid: string; name: string; club: string }>();
-    for (const r of [...incomingReqs, ...outgoingReqs]) {
-      if (r.status !== 'accepted') continue;
-      const isMeSender = r.fromUid === account.uid;
-      const peerUid = isMeSender ? r.toUid : r.fromUid;
-      if (allBlockedUids.has(peerUid)) continue;
-      map.set(peerUid, {
-        pairId: r.id,
-        uid: peerUid,
-        name: isMeSender ? r.toName : r.fromName,
-        club: isMeSender ? r.toClub : r.fromClub,
+  const visibleFriends = useMemo(() => {
+    if (!account) return [];
+    const seen = new Set<string>();
+    const combined = [...incomingAll, ...outgoingAll];
+    const list: {
+      friendshipId: string;
+      peerUid: string;
+      peerName: string;
+      peerClub: string;
+    }[] = [];
+
+    for (const fr of combined) {
+      if (fr.status !== 'accepted') continue;
+      const isFromMe = fr.fromUid === account.uid;
+      const peerUid = isFromMe ? fr.toUid : fr.fromUid;
+      if (!peerUid || blockedSet.has(peerUid) || seen.has(peerUid)) continue;
+      seen.add(peerUid);
+      list.push({
+        friendshipId: fr.id,
+        peerUid,
+        peerName: isFromMe ? fr.toName : fr.fromName,
+        peerClub: isFromMe ? fr.toClub || 'Club Legacy' : fr.fromClub || 'Club Legacy',
       });
     }
-    return Array.from(map.values());
-  }, [incomingReqs, outgoingReqs, account.uid, allBlockedUids]);
+    return list;
+  }, [incomingAll, outgoingAll, account?.uid, blockedSet]);
+
+  // Count unclaimed referral bonuses so the badge notifies the user
+  const claimableReferralCount = useMemo(() => {
+    let count = 0;
+    const claimed = new Set(claimedReferralBonusIds);
+    for (const ref of referrals) {
+      for (const m of REFERRAL_MILESTONES) {
+        const key = `${ref.referredUid}_${m.id}`;
+        if (m.isReached(ref) && !claimed.has(key)) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [referrals, claimedReferralBonusIds]);
 
   useEffect(() => {
-    onUnreadCountChange?.(pendingIncoming.length);
-  }, [pendingIncoming.length, onUnreadCountChange]);
+    onUnreadCountChange?.(visibleIncoming.length + claimableReferralCount);
+  }, [visibleIncoming.length, claimableReferralCount, onUnreadCountChange]);
 
   const activeFriend = useMemo(
-    () => friends.find((f) => f.uid === activeFriendUid) ?? null,
-    [friends, activeFriendUid]
+    () => visibleFriends.find((f) => f.peerUid === activeFriendUid) ?? null,
+    [visibleFriends, activeFriendUid]
   );
 
-  // Clear active chat immediately if peer becomes blocked
-  useEffect(() => {
-    if (activeFriendUid && allBlockedUids.has(activeFriendUid)) {
-      setActiveFriendUid(null);
-      setMessages([]);
-    }
-  }, [activeFriendUid, allBlockedUids]);
+  const activeChatId =
+    account && activeFriend ? makePairId(account.uid, activeFriend.peerUid) : null;
 
-  // Real-time chat messages listener for selected friend
+  // Subscribe to real-time chat messages for the selected friend
   useEffect(() => {
-    if (!open || !activeFriend) {
+    if (!open || !activeChatId || !activeFriend || isLockedGuest) {
       setMessages([]);
       return;
     }
+    const q = query(
+      collection(db, 'chats', activeChatId, 'messages'),
+      orderBy('createdAt', 'asc'),
+      limit(80)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: ChatMessageDoc[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ChatMessageDoc, 'id'>),
+        }));
+        setMessages(list);
+        setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+      },
+      (err) => console.error('Chat listener error:', err)
+    );
+    return () => unsub();
+  }, [open, activeChatId, activeFriend, isLockedGuest]);
 
-    const chatId = activeFriend.pairId;
-    const chatRef = doc(db, 'chats', chatId);
-    let unsubMessages: (() => void) | null = null;
-    let cancelled = false;
-
-    const initAndSubscribe = async () => {
-      try {
-        const snap = await getDoc(chatRef);
-        if (!snap.exists()) {
-          const [pA, pB] =
-            account.uid < activeFriend.uid
-              ? [account.uid, activeFriend.uid]
-              : [activeFriend.uid, account.uid];
-          const [nameA, nameB] =
-            account.uid < activeFriend.uid
-              ? [account.displayName, activeFriend.name]
-              : [activeFriend.name, account.displayName];
-
-          await setDoc(chatRef, {
-            participantA: pA,
-            participantB: pB,
-            participantAName: nameA,
-            participantBName: nameB,
-            lastMessageText: '',
-            lastSenderUid: '',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        if (cancelled) return;
-
-        const msgQuery = query(
-          collection(db, 'chats', chatId, 'messages'),
-          orderBy('createdAt', 'asc'),
-          limit(50)
-        );
-
-        unsubMessages = onSnapshot(
-          msgQuery,
-          (msgSnap) => {
-            setMessages(
-              msgSnap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<ChatMessageDoc, 'id'>),
-              }))
-            );
-            window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, `chats/${chatId}/messages`)
-        );
-      } catch (err) {
-        console.error('Chat init error:', err);
-      }
-    };
-
-    void initAndSubscribe();
-
-    return () => {
-      cancelled = true;
-      unsubMessages?.();
-    };
-  }, [open, activeFriend, account.uid, account.displayName]);
-
-  const handleCopyCode = async () => {
+  const handleCopyText = async (value: string, type: 'code' | 'link') => {
     try {
-      await navigator.clipboard.writeText(account.friendCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopiedType(type);
+      setTimeout(() => setCopiedType(null), 1800);
     } catch {
-      // ignore clipboard errors in restricted frames
+      // clipboard fallback
     }
   };
 
-  const handleAddFriend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddFeedback(null);
-    const cleanCode = friendCodeInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (cleanCode.length < 6) {
-      setAddFeedback({ kind: 'err', msg: 'Enter a valid Friend Code (e.g. CL8A2F1B).' });
-      return;
+  const handleShareInvite = async () => {
+    if (!account) return;
+    const link = buildInviteLink(account.friendCode);
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Join me in Club Legacy — Football Manager',
+          text: `Use my invite code ${account.friendCode} in Club Legacy to claim a +€1.5M & +3 Boosts Welcome Bonus!`,
+          url: link,
+        });
+        return;
+      } catch {
+        // user cancelled share, fall back to copy
+      }
     }
-    if (cleanCode === account.friendCode) {
-      setAddFeedback({ kind: 'err', msg: 'That is your own Friend Code!' });
+    await handleCopyText(link, 'link');
+  };
+
+  const handleSendFriendRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account) return;
+    setStatusMsg(null);
+    const cleanCode = friendCodeInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanCode) return;
+    if (cleanCode === account.friendCode.toUpperCase()) {
+      setStatusMsg({ type: 'err', text: 'You cannot add your own Friend Code.' });
       return;
     }
 
-    setAdding(true);
+    setBusy(true);
     try {
       const codeSnap = await getDoc(doc(db, 'friendCodes', cleanCode));
       if (!codeSnap.exists()) {
-        setAddFeedback({ kind: 'err', msg: `No manager found with code ${cleanCode}.` });
+        setStatusMsg({ type: 'err', text: `No manager found with code "${cleanCode}".` });
+        setBusy(false);
+        return;
+      }
+      const target = codeSnap.data();
+      const targetUid = String(target.uid);
+      const targetName = String(target.displayName ?? 'Manager');
+      const targetClub = String(target.clubName ?? 'Club Legacy');
+
+      if (blockedSet.has(targetUid)) {
+        setStatusMsg({ type: 'err', text: 'You have blocked this manager. Unblock them first.' });
+        setBusy(false);
         return;
       }
 
-      const target = codeSnap.data() as { uid: string; displayName: string; clubName: string };
-      if (target.uid === account.uid) {
-        setAddFeedback({ kind: 'err', msg: 'Cannot add yourself.' });
+      if (visibleFriends.some((f) => f.peerUid === targetUid)) {
+        setStatusMsg({ type: 'err', text: `${targetName} is already on your friends list.` });
+        setBusy(false);
         return;
       }
 
-      if (allBlockedUids.has(target.uid)) {
-        setAddFeedback({
-          kind: 'err',
-          msg: 'Communication with this user is blocked. Unblock them first to reconnect.',
-        });
-        return;
-      }
-
-      const pairId = makePairId(account.uid, target.uid);
-      const reqRef = doc(db, 'friendRequests', pairId);
-      const existingSnap = await getDoc(reqRef);
-
-      if (existingSnap.exists()) {
-        const st = existingSnap.data().status;
-        if (st === 'accepted') {
-          setAddFeedback({ kind: 'ok', msg: `${target.displayName} is already on your friend list.` });
+      // Check recipient's Friend Request Privacy Policy
+      const targetProfileSnap = await getDoc(doc(db, 'publicProfiles', targetUid));
+      if (targetProfileSnap.exists()) {
+        const targetPolicy = targetProfileSnap.data().friendRequestPolicy as
+          | FriendRequestPolicy
+          | undefined;
+        if (targetPolicy === 'none') {
+          setStatusMsg({
+            type: 'err',
+            text: `${targetName} has disabled incoming friend requests in their privacy settings.`,
+          });
+          setBusy(false);
           return;
         }
-        if (st === 'pending') {
-          setAddFeedback({ kind: 'ok', msg: `A friend request with ${target.displayName} is already pending.` });
-          return;
-        }
-        await deleteDoc(reqRef);
       }
 
-      await setDoc(reqRef, {
+      const pairId = makePairId(account.uid, targetUid);
+      await setDoc(doc(db, 'friendRequests', pairId), {
         fromUid: account.uid,
-        toUid: target.uid,
+        toUid: targetUid,
         fromName: account.displayName.slice(0, 75),
-        toName: (target.displayName || 'Manager').slice(0, 75),
-        fromClub: (currentClubName || 'Club Legacy').slice(0, 75),
-        toClub: (target.clubName || 'Club Legacy').slice(0, 75),
+        toName: targetName.slice(0, 75),
+        fromClub: currentClubName.slice(0, 75),
+        toClub: targetClub.slice(0, 75),
         status: 'pending',
+        viaCode: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
       setFriendCodeInput('');
-      setAddFeedback({ kind: 'ok', msg: `Friend request sent to ${target.displayName}!` });
+      setStatusMsg({ type: 'ok', text: `Friend request sent to ${targetName}!` });
     } catch (err) {
-      setAddFeedback({
-        kind: 'err',
-        msg: 'Unable to send request — this manager may have blocked communication.',
+      console.error('Send friend request error:', err);
+      setStatusMsg({
+        type: 'err',
+        text: 'Could not send request (recipient may have restricted requests or blocked you).',
       });
-      console.warn('Add friend error:', err);
     } finally {
-      setAdding(false);
+      setBusy(false);
     }
   };
 
-  const handleRespondRequest = async (req: FriendRequestDoc, accept: boolean) => {
+  const handleAcceptRequest = async (req: FriendRequestDoc) => {
+    if (!account) return;
+    setBusy(true);
     try {
-      const reqRef = doc(db, 'friendRequests', req.id);
-      await updateDoc(reqRef, {
-        status: accept ? 'accepted' : 'declined',
+      const pairId = makePairId(req.fromUid, account.uid);
+      await updateDoc(doc(db, 'friendRequests', req.id), {
+        status: 'accepted',
         toName: account.displayName.slice(0, 75),
-        toClub: (currentClubName || 'Club Legacy').slice(0, 75),
+        toClub: currentClubName.slice(0, 75),
         updatedAt: serverTimestamp(),
       });
-      if (accept) {
-        setActiveFriendUid(req.fromUid);
+
+      const isFromSmaller = req.fromUid < account.uid;
+      const participantA = isFromSmaller ? req.fromUid : account.uid;
+      const participantB = isFromSmaller ? account.uid : req.fromUid;
+      const participantAName = (isFromSmaller ? req.fromName : account.displayName).slice(0, 75);
+      const participantBName = (isFromSmaller ? account.displayName : req.fromName).slice(0, 75);
+
+      const chatRef = doc(db, 'chats', pairId);
+      const existingChat = await getDoc(chatRef);
+      if (!existingChat.exists()) {
+        await setDoc(chatRef, {
+          participantA,
+          participantB,
+          participantAName,
+          participantBName,
+          lastMessageText: 'Managers connected!',
+          lastSenderUid: account.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
+      setStatusMsg({ type: 'ok', text: `${req.fromName} added to your friends!` });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `friendRequests/${req.id}`);
+      console.error('Accept request error:', err);
+      setStatusMsg({ type: 'err', text: 'Could not accept friend request.' });
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleRemoveFriend = async (pairId: string, peerUid: string) => {
+  const handleDeclineRequest = async (req: FriendRequestDoc) => {
+    if (!account) return;
+    setBusy(true);
     try {
-      await deleteDoc(doc(db, 'friendRequests', pairId));
+      await updateDoc(doc(db, 'friendRequests', req.id), {
+        status: 'declined',
+        toName: account.displayName.slice(0, 75),
+        toClub: currentClubName.slice(0, 75),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error('Decline error:', err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveFriend = async (friendshipId: string, peerUid: string) => {
+    setBusy(true);
+    try {
+      await deleteDoc(doc(db, 'friendRequests', friendshipId));
       if (activeFriendUid === peerUid) {
         setActiveFriendUid(null);
+        setTab('friends');
       }
+      setStatusMsg({ type: 'ok', text: 'Friend removed.' });
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `friendRequests/${pairId}`);
+      console.error('Remove friend error:', err);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleConfirmBlockUser = async () => {
-    if (!pendingBlockTarget || blockingBusy) return;
-    setBlockingBusy(true);
-    const { uid: targetUid, name: targetName, pairId } = pendingBlockTarget;
+  const handleBlockUser = async (targetUid: string, targetName: string, friendshipId?: string) => {
+    if (!account) return;
+    setBusy(true);
     try {
+      const pairId = makePairId(account.uid, targetUid);
       await setDoc(doc(db, 'userBlocks', pairId), {
         pairId,
         blockerUid: account.uid,
         blockedUid: targetUid,
-        blockedName: targetName.slice(0, 75) || 'Manager',
+        blockedName: targetName.slice(0, 75),
         createdAt: serverTimestamp(),
       });
-      // Sever active friendship / pending request immediately
-      await deleteDoc(doc(db, 'friendRequests', pairId)).catch(() => {});
+      if (friendshipId) {
+        await deleteDoc(doc(db, 'friendRequests', friendshipId)).catch(() => {});
+      }
       if (activeFriendUid === targetUid) {
         setActiveFriendUid(null);
-        setMessages([]);
+        setTab('friends');
       }
-      setAddFeedback({
-        kind: 'ok',
-        msg: `${targetName} has been blocked. All direct communication is disabled.`,
+      setStatusMsg({
+        type: 'ok',
+        text: `${targetName} has been blocked. They can no longer message or request you.`,
       });
-      setPendingBlockTarget(null);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `userBlocks/${pairId}`);
+      console.error('Block user error:', err);
+      setStatusMsg({ type: 'err', text: 'Could not block user right now.' });
     } finally {
-      setBlockingBusy(false);
+      setBusy(false);
     }
   };
 
-  const handleUnblockUser = async (block: UserBlockDoc) => {
+  const handleUnblockUser = async (blockId: string, blockedName: string) => {
+    setBusy(true);
     try {
-      await deleteDoc(doc(db, 'userBlocks', block.id));
-      setAddFeedback({
-        kind: 'ok',
-        msg: `${block.blockedName} has been unblocked.`,
-      });
+      await deleteDoc(doc(db, 'userBlocks', blockId));
+      setStatusMsg({ type: 'ok', text: `${blockedName} was unblocked.` });
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `userBlocks/${block.id}`);
+      console.error('Unblock user error:', err);
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    setChatError(null);
-    const trimmed = draftText.trim();
-    if (!trimmed || !activeFriend || sending) return;
+    if (!account || !activeChatId || !activeFriend) return;
+    const text = chatInput.trim();
+    if (!text) return;
 
-    if (allBlockedUids.has(activeFriend.uid)) {
-      setChatError('Communication is blocked with this user.');
+    // Run Live Chat Moderator (Illegal content ALWAYS blocked; profanity obeys user toggle)
+    const mod = moderateChatMessage(text, { profanityFilterEnabled });
+    if (!mod.allowed) {
+      if (mod.severity === 'illegal') {
+        setSafetyStrikes((prev) => prev + 1);
+      }
+      setModeratorWarning({
+        severity: mod.severity === 'illegal' ? 'illegal' : 'profanity',
+        title: mod.warningTitle ?? 'Chat Moderator Warning',
+        message: mod.warningMessage ?? 'Message blocked by chat moderation.',
+      });
       return;
     }
 
-    // Strict profanity & griefer language filter
-    const check = validateCleanText(trimmed, 'Message');
-    if (!check.ok) {
-      setChatError(check.error ?? 'Prohibited profanity or toxic/griefer language is not allowed.');
-      return;
-    }
-
-    setSending(true);
-    const chatId = activeFriend.pairId;
+    setModeratorWarning(null);
+    setSendingMsg(true);
+    setChatInput('');
     try {
-      await addDoc(collection(db, 'chats', chatId, 'messages'), {
+      const chatRef = doc(db, 'chats', activeChatId);
+      const chatSnap = await getDoc(chatRef);
+      if (!chatSnap.exists()) {
+        const isMeSmaller = account.uid < activeFriend.peerUid;
+        await setDoc(chatRef, {
+          participantA: isMeSmaller ? account.uid : activeFriend.peerUid,
+          participantB: isMeSmaller ? activeFriend.peerUid : account.uid,
+          participantAName: (isMeSmaller ? account.displayName : activeFriend.peerName).slice(0, 75),
+          participantBName: (isMeSmaller ? activeFriend.peerName : account.displayName).slice(0, 75),
+          lastMessageText: text.slice(0, 480),
+          lastSenderUid: account.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(chatRef, {
+          lastMessageText: text.slice(0, 480),
+          lastSenderUid: account.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await addDoc(collection(db, 'chats', activeChatId, 'messages'), {
         senderUid: account.uid,
         senderName: account.displayName.slice(0, 75),
-        text: trimmed.slice(0, 580),
+        text: text.slice(0, 500),
         createdAt: serverTimestamp(),
       });
-      await updateDoc(doc(db, 'chats', chatId), {
-        lastMessageText: trimmed.slice(0, 480),
-        lastSenderUid: account.uid,
-        updatedAt: serverTimestamp(),
-      });
-      setDraftText('');
     } catch (err) {
-      setChatError('Message blocked — communication may be restricted with this manager.');
-      handleFirestoreError(err, OperationType.WRITE, `chats/${chatId}/messages`);
+      console.error('Send chat message error:', err);
+      setStatusMsg({
+        type: 'err',
+        text: 'Message could not be sent (recipient may have blocked messages).',
+      });
     } finally {
-      setSending(false);
+      setSendingMsg(false);
     }
+  };
+
+  const handleSubmitRedeemCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onRedeemReferralCode || !redeemCodeInput.trim()) return;
+    setRedeemBusy(true);
+    setRedeemFeedback(null);
+    const res = await onRedeemReferralCode(redeemCodeInput);
+    setRedeemFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    if (res.ok) {
+      setRedeemCodeInput('');
+    }
+    setRedeemBusy(false);
   };
 
   if (!open) return null;
@@ -494,387 +695,942 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={t.friendsTitle}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+      aria-label="Friends, Chat & Invite Hub"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
     >
-      <div className="w-full max-w-4xl h-[92%] max-h-[640px] rounded-2xl border-2 border-[#0088FF]/55 bg-[#0A1326] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-md h-full bg-[#0E151D] border-l border-slate-800 flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="px-4 py-3 border-b border-[#1B2D52] bg-gradient-to-r from-[#0E1C3D] to-[#1D0C17] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Users className="w-4 h-4 text-[#38BDF8]" />
-            <div>
-              <h3 className="font-display text-xl font-bold text-white leading-none">
+        <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+              {isLockedGuest ? (
+                <Lock className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Users className="w-4 h-4 text-emerald-400" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-bold text-white leading-tight truncate">
                 {t.friendsTitle}
-              </h3>
-              <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-                {t.myFriendCode}: <strong className="text-[#38BDF8]">{account.friendCode}</strong> · Fair-Play Chat Filter Active
-              </p>
+              </h2>
+              <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
+                {isLockedGuest ? (
+                  <span className="text-amber-300">Guest Mode · Chat Locked</span>
+                ) : (
+                  <>
+                    <span>{t.myFriendCode}:</span>
+                    <strong className="text-emerald-400">{account.friendCode}</strong>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(account.friendCode, 'code')}
+                      className="text-slate-400 hover:text-white transition-colors"
+                      title="Copy Friend Code"
+                    >
+                      {copiedType === 'code' ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="px-2.5 py-1.5 rounded-lg border border-[#1B2D52] bg-[#060B16] text-xs font-mono text-slate-200 hover:border-[#0088FF] transition-colors flex items-center gap-1.5"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-[#38BDF8]" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Copied' : account.friendCode}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close friends chat"
-              className="p-1.5 rounded-lg border border-[#1B2D52] text-slate-300 hover:text-white hover:bg-[#1B2D52] transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close friends drawer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Inline Block Confirmation Banner */}
-        {pendingBlockTarget && (
-          <div className="px-4 py-2.5 bg-[#240B14] border-b border-[#FF2800]/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 text-xs text-slate-200">
-              <ShieldAlert className="w-4 h-4 text-[#FF5733] shrink-0" />
-              <span>
-                Block <strong className="text-white">{pendingBlockTarget.name}</strong>? They will be removed from your friends and neither of you can send requests or messages.
-              </span>
+        {/* GUEST MODE LOCKED STATE */}
+        {isLockedGuest ? (
+          <div className="flex-1 overflow-y-auto p-5 flex flex-col items-center justify-center text-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+              <Lock className="w-7 h-7 text-amber-400" />
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={blockingBusy}
-                onClick={() => setPendingBlockTarget(null)}
-                className="px-2.5 py-1 rounded-lg border border-slate-700 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={blockingBusy}
-                onClick={handleConfirmBlockUser}
-                className="px-3 py-1 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center gap-1"
-              >
-                <Ban className="w-3 h-3" />
-                <span>{blockingBusy ? 'Blocking...' : 'Confirm Block'}</span>
-              </button>
+            <div className="space-y-1.5 max-w-xs">
+              <h3 className="font-display text-xl font-bold text-white">
+                Sign In to Unlock Chat & Friends
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                You are currently testing Club Legacy in <strong className="text-amber-300">Guest Mode</strong>.
+                Live Chat, Friend Requests, and Invite-a-Friend Referral Bonuses require a verified account to keep every manager safe.
+              </p>
             </div>
-          </div>
-        )}
 
-        {/* Body: Left Friends List + Right Real-Time Chat */}
-        <div className="flex-1 min-h-0 grid grid-cols-12">
-          {/* Left Rail: Add Friend + Requests + Friends + Blocked Users */}
-          <div className="col-span-5 sm:col-span-4 border-r border-[#1B2D52] bg-[#081020] flex flex-col min-h-0">
-            {/* Add by Friend Code */}
-            <form onSubmit={handleAddFriend} className="p-3 border-b border-[#1B2D52] space-y-2">
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={friendCodeInput}
-                  onChange={(e) => setFriendCodeInput(e.target.value.toUpperCase())}
-                  placeholder={t.addFriendPlaceholder}
-                  maxLength={16}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#060B16] border border-[#1B2D52] text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#0088FF]"
-                />
+            <div className="w-full max-w-xs rounded-xl border border-slate-800 bg-[#0A0F14] p-3.5 text-left space-y-2 text-[11px] text-slate-300">
+              <div className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>Your local club progress stays saved on this device when you register.</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <Shield className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                <span>Only basic sign-in info is stored strictly to create and protect your account.</span>
+              </div>
+            </div>
+
+            {onPromptSignIn && (
+              <button
+                type="button"
+                onClick={onPromptSignIn}
+                className="w-full max-w-xs py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors"
+              >
+                Sign In / Create Free Account
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Navigation Tabs */}
+            <div className="grid grid-cols-5 border-b border-slate-800 bg-[#0A0F14] shrink-0 text-[11px] font-medium">
+              <button
+                type="button"
+                onClick={() => setTab('friends')}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                  tab === 'friends'
+                    ? 'border-emerald-400 text-emerald-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">({visibleFriends.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('requests')}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors relative ${
+                  tab === 'requests'
+                    ? 'border-emerald-400 text-emerald-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                {visibleIncoming.length > 0 && (
+                  <span className="px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold">
+                    {visibleIncoming.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('invite')}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                  tab === 'invite'
+                    ? 'border-amber-400 text-amber-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+                title="Invite Friends & Bonuses"
+              >
+                <Gift className="w-3.5 h-3.5 shrink-0" />
+                {claimableReferralCount > 0 && (
+                  <span className="px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold">
+                    {claimableReferralCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('safety')}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                  tab === 'safety'
+                    ? 'border-sky-400 text-sky-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+                title="Chat Moderator & Privacy"
+              >
+                <Settings2 className="w-3.5 h-3.5 shrink-0" />
+                {blocks.length > 0 && (
+                  <span className="text-[10px] text-rose-400 font-mono">{blocks.length}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!activeFriend}
+                onClick={() => setTab('chat')}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition-colors disabled:opacity-35 ${
+                  tab === 'chat'
+                    ? 'border-emerald-400 text-emerald-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+                title="Live Chat"
+              >
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+
+            {statusMsg && (
+              <div
+                className={`mx-4 mt-3 px-3 py-2 rounded-lg text-xs border flex items-center justify-between gap-2 shrink-0 ${
+                  statusMsg.type === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                }`}
+              >
+                <span>{statusMsg.text}</span>
                 <button
-                  type="submit"
-                  disabled={adding}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#1A9BFF] text-white text-xs font-semibold transition-colors flex items-center gap-1 shrink-0"
+                  type="button"
+                  onClick={() => setStatusMsg(null)}
+                  className="text-slate-400 hover:text-white"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>{t.addFriendBtn}</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              {addFeedback && (
-                <div
-                  className={`text-[11px] leading-snug ${
-                    addFeedback.kind === 'ok' ? 'text-[#38BDF8]' : 'text-[#FF7A63]'
-                  }`}
+            )}
+
+            {/* TAB 1: FRIENDS LIST */}
+            {tab === 'friends' && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <form onSubmit={handleSendFriendRequest} className="space-y-2">
+                  <label className="block text-[11px] font-mono text-slate-400 uppercase tracking-wider">
+                    {t.addFriendPlaceholder}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={friendCodeInput}
+                      onChange={(e) => setFriendCodeInput(e.target.value.toUpperCase())}
+                      placeholder="e.g. CL9A4F2B"
+                      maxLength={14}
+                      className="flex-1 px-3 py-2 rounded-lg bg-[#0A0F14] border border-slate-700 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !friendCodeInput.trim()}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 transition-colors flex items-center gap-1.5"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      {t.addFriendBtn}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Quick Invite Banner */}
+                <button
+                  type="button"
+                  onClick={() => setTab('invite')}
+                  className="w-full rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 p-3 flex items-center justify-between gap-3 text-left transition-colors"
                 >
-                  {addFeedback.msg}
-                </div>
-              )}
-            </form>
-
-            {/* Scrollable Requests + Friend Roster + Blocked List */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
-              {pendingIncoming.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-1">
-                    {t.pendingRequests} ({pendingIncoming.length})
-                  </div>
-                  {pendingIncoming.map((req) => (
-                    <div
-                      key={req.id}
-                      className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 space-y-1.5"
-                    >
-                      <div className="text-xs font-semibold text-white truncate">{req.fromName}</div>
-                      <div className="text-[10px] text-slate-300 truncate">{req.fromClub}</div>
-                      <div className="flex gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleRespondRequest(req, true)}
-                          className="flex-1 py-1 rounded bg-[#0088FF] text-white text-[11px] font-semibold hover:bg-[#1A9BFF]"
-                        >
-                          {t.accept}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRespondRequest(req, false)}
-                          className="flex-1 py-1 rounded border border-slate-700 text-slate-300 text-[11px] hover:bg-slate-800"
-                        >
-                          {t.decline}
-                        </button>
-                        <button
-                          type="button"
-                          title={`Block ${req.fromName}`}
-                          onClick={() =>
-                            setPendingBlockTarget({
-                              uid: req.fromUid,
-                              name: req.fromName,
-                              pairId: req.id,
-                            })
-                          }
-                          className="px-2 py-1 rounded border border-[#FF2800]/50 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800] hover:text-white transition-colors"
-                        >
-                          <Ban className="w-3 h-3" />
-                        </button>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Gift className="w-4 h-4 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-200">
+                        Invite Friends · Earn up to €17.5M + 23 Boosts
+                      </div>
+                      <div className="text-[11px] text-amber-200/75 truncate">
+                        Bonus when they join + rewards as their club succeeds!
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {pendingOutgoing.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">
-                    Sent ({pendingOutgoing.length})
                   </div>
-                  {pendingOutgoing.map((req) => (
-                    <div
-                      key={req.id}
-                      className="rounded-lg border border-[#1B2D52] bg-[#060B16] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs text-slate-200 truncate">{req.toName}</div>
-                        <div className="text-[10px] text-slate-500">Pending...</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFriend(req.id, req.toUid)}
-                        className="text-[10px] text-slate-400 hover:text-[#FF5733]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                </button>
 
-              <div className="space-y-1">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 px-1">
-                  {t.friendsList} ({friends.length})
-                </div>
-                {friends.length === 0 ? (
-                  <p className="text-xs text-slate-500 px-1 py-2 leading-relaxed">
-                    {t.noFriendsYet}
-                  </p>
+                {visibleFriends.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center space-y-2">
+                    <Users className="w-7 h-7 text-slate-600 mx-auto" />
+                    <p className="text-sm text-slate-300 font-medium">{t.noFriendsYet}</p>
+                    <p className="text-xs text-slate-500">
+                      Share your Friend Code{' '}
+                      <strong className="text-emerald-400 font-mono">{account.friendCode}</strong>{' '}
+                      to connect and chat live.
+                    </p>
+                  </div>
                 ) : (
-                  friends.map((fr) => {
-                    const selected = activeFriend?.uid === fr.uid;
-                    return (
+                  <div className="space-y-2">
+                    {visibleFriends.map((friend) => (
                       <div
-                        key={fr.uid}
-                        className={`rounded-lg border transition-colors flex items-center justify-between gap-1 ${
-                          selected
-                            ? 'border-[#0088FF] bg-[#0088FF]/18'
-                            : 'border-[#1B2D52] bg-[#060B16] hover:border-[#0088FF]/50'
-                        }`}
+                        key={friend.friendshipId}
+                        className="rounded-xl border border-slate-800 bg-[#0A0F14] p-3 flex items-center justify-between gap-3"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveFriendUid(fr.uid);
-                            setChatError(null);
-                          }}
-                          className="flex-1 min-w-0 text-left px-2.5 py-2 flex items-center gap-2"
-                        >
-                          <div className="w-7 h-7 rounded-lg bg-[#0D1A35] border border-[#0088FF]/40 flex items-center justify-center text-xs font-bold text-[#38BDF8] shrink-0">
-                            {fr.name.slice(0, 1).toUpperCase()}
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">
+                            {friend.peerName}
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate">{fr.name}</div>
-                            <div className="text-[10px] text-slate-400 truncate">{fr.club}</div>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-0.5 pr-1 shrink-0">
+                          <div className="text-xs text-slate-400 truncate">{friend.peerClub}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            title="Block user (zero communication)"
+                            onClick={() => {
+                              setActiveFriendUid(friend.peerUid);
+                              setTab('chat');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 text-xs font-medium flex items-center gap-1"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            Chat
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
                             onClick={() =>
-                              setPendingBlockTarget({
-                                uid: fr.uid,
-                                name: fr.name,
-                                pairId: fr.pairId,
-                              })
+                              void handleBlockUser(
+                                friend.peerUid,
+                                friend.peerName,
+                                friend.friendshipId
+                              )
                             }
-                            className="p-1.5 text-slate-500 hover:text-[#FF2800] transition-colors"
+                            title="Block User"
+                            className="p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition-colors"
                           >
                             <Ban className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            title="Remove friend"
-                            onClick={() => handleRemoveFriend(fr.pairId, fr.uid)}
-                            className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
+                            disabled={busy}
+                            onClick={() => void handleRemoveFriend(friend.friendshipId, friend.peerUid)}
+                            title="Remove Friend"
+                            className="p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-amber-400 hover:border-amber-500/40 transition-colors"
                           >
-                            <UserMinus className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
-                    );
-                  })
+                    ))}
+                  </div>
                 )}
               </div>
+            )}
 
-              {/* Blocked Users Management */}
-              {blocksByMe.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t border-[#1B2D52]">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#FF7A63] px-1 flex items-center gap-1">
-                    <Ban className="w-3 h-3" />
-                    <span>Blocked Users ({blocksByMe.length})</span>
+            {/* TAB 2: REQUESTS */}
+            {tab === 'requests' && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                <div className="rounded-lg border border-slate-800 bg-[#0A0F14] px-3 py-2 flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">
+                    Request Privacy:{' '}
+                    <strong className="text-sky-300">
+                      {friendPolicy === 'everyone'
+                        ? 'Anyone'
+                        : friendPolicy === 'contacts_only'
+                        ? 'Known Contacts Only'
+                        : 'Disabled'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('safety')}
+                    className="text-sky-400 hover:underline font-semibold"
+                  >
+                    Change
+                  </button>
+                </div>
+
+                <div>
+                  <h3 className="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
+                    {t.pendingRequests} ({visibleIncoming.length})
+                  </h3>
+                  {visibleIncoming.length === 0 ? (
+                    <p className="text-xs text-slate-500">No pending incoming requests.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {visibleIncoming.map((req) => (
+                        <div
+                          key={req.id}
+                          className="rounded-xl border border-slate-800 bg-[#0A0F14] p-3 space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-semibold text-white">{req.fromName}</div>
+                              <div className="text-xs text-slate-400">{req.fromClub}</div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300">
+                              {req.viaCode ? 'Via Code' : 'League'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleAcceptRequest(req)}
+                              className="flex-1 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 flex items-center justify-center gap-1"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              {t.accept}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDeclineRequest(req)}
+                              className="flex-1 py-1.5 rounded-lg border border-slate-700 text-slate-300 text-xs hover:bg-slate-800"
+                            >
+                              {t.decline}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleBlockUser(req.fromUid, req.fromName)}
+                              title="Block User"
+                              className="p-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/15"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
+                    Sent Requests ({outgoingRequests.length})
+                  </h3>
+                  {outgoingRequests.length === 0 ? (
+                    <p className="text-xs text-slate-500">No outgoing pending requests.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {outgoingRequests.map((req) => (
+                        <div
+                          key={req.id}
+                          className="rounded-lg border border-slate-800/80 bg-[#0A0F14] px-3 py-2 flex items-center justify-between text-xs"
+                        >
+                          <span className="text-slate-200">{req.toName}</span>
+                          <span className="font-mono text-amber-400">Pending</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: INVITE A FRIEND & REFERRAL BONUSES */}
+            {tab === 'invite' && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {/* Personal Invite Card */}
+                <div className="rounded-xl border border-amber-500/35 bg-gradient-to-br from-amber-500/10 via-[#0A0F14] to-emerald-500/10 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-amber-300">
+                        Invite a Friend & Earn Bonuses
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-white leading-tight mt-0.5">
+                        Grow Your Manager Network
+                      </h3>
+                    </div>
+                    <Gift className="w-5 h-5 text-amber-400 shrink-0" />
                   </div>
-                  {blocksByMe.map((b) => (
-                    <div
-                      key={b.id}
-                      className="rounded-lg border border-[#FF2800]/30 bg-[#1B0B14] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                    >
-                      <span className="text-xs text-slate-200 truncate">{b.blockedName}</span>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Share your personal invite link or code. Your friend gets{' '}
+                    <strong className="text-emerald-300">
+                      +{formatMoneyShort(REFERRAL_WELCOME_BONUS.cash)} &amp; +{REFERRAL_WELCOME_BONUS.boostShots} Boosts
+                    </strong>
+                    , and you earn rewards when they join AND whenever their club hits milestones!
+                  </p>
+
+                  <div className="rounded-lg border border-slate-700 bg-[#080D14] px-3 py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] font-mono text-slate-500 uppercase">Your Invite Code</div>
+                      <div className="text-base font-mono font-bold text-emerald-400 tracking-wider">
+                        {account.friendCode}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => handleUnblockUser(b)}
-                        className="px-2 py-0.5 rounded bg-[#142340] hover:bg-[#0088FF] text-[10px] font-semibold text-white transition-colors shrink-0"
+                        onClick={() => void handleCopyText(account.friendCode, 'code')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1"
                       >
-                        Unblock
+                        {copiedType === 'code' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        Code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleShareInvite()}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 flex items-center gap-1"
+                      >
+                        {copiedType === 'link' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Share2 className="w-3.5 h-3.5" />
+                        )}
+                        {copiedType === 'link' ? 'Copied!' : 'Invite Link'}
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+                  </div>
 
-          {/* Right Pane: Real-Time Direct Messages */}
-          <div className="col-span-7 sm:col-span-8 flex flex-col min-h-0 bg-[#060B16]">
-            {activeFriend ? (
-              <>
-                <div className="px-4 py-2.5 border-b border-[#1B2D52] bg-[#0B1428] flex items-center justify-between gap-2 shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <UserCheck className="w-4 h-4 text-[#38BDF8] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-white leading-tight truncate">
-                        {activeFriend.name}
+                  {/* Inviter Bonus Tiers Overview */}
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    {REFERRAL_MILESTONES.map((m) => (
+                      <div
+                        key={m.id}
+                        className="rounded-lg border border-slate-800 bg-[#080D14]/90 p-2"
+                      >
+                        <div className="font-semibold text-white truncate">{m.title}</div>
+                        <div className="text-emerald-400 font-mono text-[10px] mt-0.5">
+                          +{formatMoneyShort(m.rewardCash)} · +{m.rewardBoostShots} Boosts
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate">{activeFriend.club}</div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Redeem a Friend's Code */}
+                {!hasRedeemedReferral && onRedeemReferralCode && (
+                  <form
+                    onSubmit={handleSubmitRedeemCode}
+                    className="rounded-xl border border-slate-800 bg-[#0A0F14] p-3.5 space-y-2"
+                  >
+                    <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-300">
+                      Were you invited by a friend? Redeem Code
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={redeemCodeInput}
+                        onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Friend's code (e.g. CL9A4F2B)"
+                        maxLength={14}
+                        className="flex-1 px-3 py-2 rounded-lg bg-[#0E151D] border border-slate-700 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="submit"
+                        disabled={redeemBusy || !redeemCodeInput.trim()}
+                        className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-50"
+                      >
+                        {redeemBusy ? '...' : 'Redeem'}
+                      </button>
+                    </div>
+                    {redeemFeedback && (
+                      <p
+                        className={`text-xs ${
+                          redeemFeedback.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {redeemFeedback.text}
+                      </p>
+                    )}
+                  </form>
+                )}
+
+                {/* Invited Friends Live Progress & Claimable Bonuses */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                      Invited Friends ({referrals.length})
+                    </h4>
+                    {claimableReferralCount > 0 && (
+                      <span className="text-[11px] font-mono text-amber-300 font-bold">
+                        {claimableReferralCount} Reward(s) Ready!
+                      </span>
+                    )}
+                  </div>
+
+                  {referrals.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-500">
+                      No invited friends yet. Share your link above — as soon as a friend joins and wins matches, your bonuses &amp; Social Achievements unlock here!
+                    </div>
+                  ) : (
+                    referrals.map((ref) => (
+                      <div
+                        key={ref.referredUid}
+                        className="rounded-xl border border-slate-800 bg-[#0A0F14] p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-white truncate">
+                              {ref.referredName}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {ref.referredClub} · {ref.matchesWon}W · Campus Lv {ref.campusLevelSum} ·{' '}
+                              OVR {ref.clubOvr}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {REFERRAL_MILESTONES.map((m) => {
+                            const key = `${ref.referredUid}_${m.id}`;
+                            const reached = m.isReached(ref);
+                            const claimed = claimedReferralBonusIds.includes(key);
+
+                            return (
+                              <div
+                                key={m.id}
+                                className="rounded-lg border border-slate-800/80 bg-[#0E151D] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-200 truncate">{m.title}</div>
+                                  <div className="text-[10px] font-mono text-emerald-400">
+                                    +{formatMoneyShort(m.rewardCash)} · +{m.rewardBoostShots} Boosts
+                                  </div>
+                                </div>
+                                {claimed ? (
+                                  <span className="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-mono shrink-0">
+                                    Claimed
+                                  </span>
+                                ) : reached ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onClaimReferralMilestone?.(
+                                        key,
+                                        m.rewardCash,
+                                        m.rewardBoostShots,
+                                        `${m.title} (${ref.referredName})`
+                                      )
+                                    }
+                                    className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                  >
+                                    Claim
+                                  </button>
+                                ) : (
+                                  <span className="px-2 py-1 rounded bg-slate-800 text-slate-500 text-[10px] font-mono shrink-0">
+                                    In Progress
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: CHAT MODERATOR, PRIVACY & BLOCKED USERS */}
+            {tab === 'safety' && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                {/* Chat Moderator Section */}
+                <div className="rounded-xl border border-slate-800 bg-[#0A0F14] p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-sky-400 shrink-0" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                      Chat Moderator Controls
+                    </h3>
+                  </div>
+
+                  {/* Always-ON Illegal Safety Monitor */}
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="text-[11px] text-emerald-100 leading-relaxed">
+                      <strong className="block text-emerald-300">
+                        Illegal &amp; Harmful Content Monitor: ALWAYS ON
+                      </strong>
+                      Actively scans conversations for threats, scams, phishing, illegal goods,
+                      exploitation, doxxing, and hate speech, issuing instant warnings and blocking
+                      violations.
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[10px] font-mono text-[#38BDF8] hidden sm:inline">
-                      CLEAN CHAT
-                    </span>
+
+                  {/* Toggleable Profanity Filter */}
+                  <div className="rounded-lg border border-slate-800 bg-[#0E151D] p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white">Profanity Filter</div>
+                      <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                        {profanityFilterEnabled
+                          ? 'ON — Swear words are blocked & censored (****).'
+                          : 'OFF — Mild profanity is allowed (illegal content stays strictly blocked).'}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setPendingBlockTarget({
-                          uid: activeFriend.uid,
-                          name: activeFriend.name,
-                          pairId: activeFriend.pairId,
-                        })
-                      }
-                      className="px-2.5 py-1 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800] text-[#FF7A63] hover:text-white text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap"
+                      role="switch"
+                      aria-checked={profanityFilterEnabled}
+                      onClick={() => handleToggleProfanityFilter(!profanityFilterEnabled)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors shrink-0 ${
+                        profanityFilterEnabled
+                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
                     >
-                      <Ban className="w-3 h-3" />
-                      <span>Block User</span>
+                      {profanityFilterEnabled ? 'ON' : 'OFF'}
                     </button>
                   </div>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
-                  {messages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 gap-2">
-                      <MessageSquare className="w-7 h-7 text-slate-700" />
-                      <p className="text-xs">Say hello to {activeFriend.name}!</p>
+                {/* Friend Request Privacy Setting */}
+                <div className="rounded-xl border border-slate-800 bg-[#0A0F14] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                      Who Can Send You Friend Requests?
+                    </h3>
+                    {savingPolicy && (
+                      <span className="text-[10px] font-mono text-sky-400">Saving...</span>
+                    )}
+                  </div>
+                  {(
+                    [
+                      {
+                        id: 'everyone' as FriendRequestPolicy,
+                        title: 'Everyone (Random Managers & Friends)',
+                        desc: 'Any manager in Online Leagues or with your Friend Code can send requests.',
+                      },
+                      {
+                        id: 'contacts_only' as FriendRequestPolicy,
+                        title: 'Known Contacts Only (Friend Code Required)',
+                        desc: 'Blocks random stranger requests from leagues. Only people with your personal code can add you.',
+                      },
+                      {
+                        id: 'none' as FriendRequestPolicy,
+                        title: 'No One (Requests Disabled)',
+                        desc: 'Nobody can send you new friend requests until you re-enable them.',
+                      },
+                    ]
+                  ).map((opt) => {
+                    const active = friendPolicy === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={savingPolicy}
+                        onClick={() => void handleSaveFriendPolicy(opt.id)}
+                        className={`w-full text-left rounded-lg border p-3 transition-colors ${
+                          active
+                            ? 'border-sky-500/60 bg-sky-500/15 text-white'
+                            : 'border-slate-800 bg-[#0E151D] text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold">{opt.title}</span>
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                              active ? 'border-sky-400 bg-sky-400' : 'border-slate-600'
+                            }`}
+                          >
+                            {active && <span className="w-1.5 h-1.5 rounded-full bg-slate-950" />}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Blocked Users List */}
+                <div className="rounded-xl border border-slate-800 bg-[#0A0F14] p-4 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Ban className="w-4 h-4 text-rose-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                      Blocked Users ({blocks.length})
+                    </h3>
+                  </div>
+                  {blocks.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No blocked managers. Blocking someone instantly stops all messages and friend
+                      requests between you.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {blocks.map((b) => (
+                        <div
+                          key={b.id}
+                          className="rounded-lg border border-slate-800 bg-[#0E151D] p-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="text-xs font-semibold text-white truncate">
+                            {b.blockedName}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUnblockUser(b.id, b.blockedName)}
+                            className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-300 hover:text-white hover:bg-slate-800 shrink-0"
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      ))}
                     </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: REAL-TIME MODERATED CHAT */}
+            {tab === 'chat' && activeFriend && (
+              <div className="flex-1 flex flex-col min-h-0">
+                <div className="px-4 py-2.5 border-b border-slate-800 bg-[#0A0F14] flex items-center justify-between gap-2 shrink-0">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-white truncate">
+                      {activeFriend.peerName}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400 truncate flex items-center gap-1.5">
+                      <span>{activeFriend.peerClub}</span>
+                      <span>·</span>
+                      <span className={profanityFilterEnabled ? 'text-emerald-400' : 'text-amber-300'}>
+                        {profanityFilterEnabled ? 'Filter ON' : 'Profanity OFF'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTab('safety')}
+                      className="px-2 py-1 rounded-md border border-slate-700 text-[11px] text-slate-300 hover:bg-slate-800"
+                      title="Moderator & Filter Settings"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleBlockUser(
+                          activeFriend.peerUid,
+                          activeFriend.peerName,
+                          activeFriend.friendshipId
+                        )
+                      }
+                      className="px-2 py-1 rounded-md border border-rose-500/40 text-rose-400 hover:bg-rose-500/15 text-[11px] flex items-center gap-1"
+                    >
+                      <Ban className="w-3 h-3" />
+                      Block
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Chat Moderator Warning Banner */}
+                {moderatorWarning && (
+                  <div
+                    role="alert"
+                    className={`mx-3 mt-2.5 px-3 py-2.5 rounded-xl border text-xs flex items-start gap-2.5 shrink-0 ${
+                      moderatorWarning.severity === 'illegal'
+                        ? 'border-rose-500/60 bg-rose-500/15 text-rose-100'
+                        : 'border-amber-500/50 bg-amber-500/10 text-amber-100'
+                    }`}
+                  >
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        moderatorWarning.severity === 'illegal'
+                          ? 'text-rose-400'
+                          : 'text-amber-400'
+                      }`}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-bold">{moderatorWarning.title}</div>
+                      <p className="text-[11px] opacity-90 mt-0.5 leading-snug">
+                        {moderatorWarning.message}
+                      </p>
+                      {moderatorWarning.severity === 'illegal' && safetyStrikes >= 2 && (
+                        <p className="text-[10px] font-mono text-rose-300 mt-1">
+                          Moderator Notice: Warning #{safetyStrikes}. Continued illegal content will
+                          lead to account suspension.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModeratorWarning(null)}
+                      className="text-slate-300 hover:text-white shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                  <div className="text-[10px] font-mono text-center text-slate-500 pb-1">
+                    Protected by Club Legacy Safety Moderator · Illegal content is automatically
+                    flagged &amp; blocked.
+                  </div>
+                  {messages.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-8">
+                      Start a conversation with {activeFriend.peerName}.
+                    </p>
                   ) : (
                     messages.map((m) => {
                       const mine = m.senderUid === account.uid;
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
-                        >
+                      const inspected = inspectIncomingChatMessage(m.text, profanityFilterEnabled);
+
+                      if (inspected.isIllegal) {
+                        return (
                           <div
-                            className={`max-w-[80%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                            key={m.id}
+                            className="rounded-xl border border-rose-500/50 bg-rose-500/10 p-3 space-y-1.5 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 text-rose-300 font-bold">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                              <span>{inspected.illegalTitle}</span>
+                            </div>
+                            <p className="text-[11px] text-rose-100/90 leading-snug">
+                              {inspected.illegalWarning}
+                            </p>
+                            {!mine && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleBlockUser(
+                                    activeFriend.peerUid,
+                                    activeFriend.peerName,
+                                    activeFriend.friendshipId
+                                  )
+                                }
+                                className="mt-1 px-2.5 py-1 rounded-md bg-rose-500 text-white font-bold text-[11px] hover:bg-rose-400 inline-flex items-center gap-1"
+                              >
+                                <Ban className="w-3 h-3" />
+                                Block {activeFriend.peerName}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
                               mine
-                                ? 'bg-[#0088FF] text-white font-medium'
-                                : 'bg-[#0E1A33] border border-[#1B2D52] text-slate-100'
+                                ? 'bg-emerald-500 text-slate-950 font-medium rounded-br-sm'
+                                : 'bg-slate-800/90 text-slate-100 rounded-bl-sm'
                             }`}
                           >
-                            {m.text}
+                            <p className="whitespace-pre-wrap break-words">{inspected.displayText}</p>
+                            {inspected.wasCensored && (
+                              <span
+                                className={`block text-[9px] font-mono mt-0.5 ${
+                                  mine ? 'text-slate-900/70' : 'text-slate-400'
+                                }`}
+                              >
+                                Filtered by profanity setting
+                              </span>
+                            )}
                           </div>
-                          <span className="text-[10px] text-slate-500 mt-0.5 px-1">
-                            {mine ? 'You' : m.senderName}
-                          </span>
                         </div>
                       );
                     })
                   )}
-                  <div ref={endRef} />
+                  <div ref={chatBottomRef} />
                 </div>
 
-                <div className="p-3 border-t border-[#1B2D52] bg-[#0A1326] space-y-1.5 shrink-0">
-                  {chatError && (
-                    <div className="px-2.5 py-1.5 rounded-lg bg-[#FF2800]/15 border border-[#FF2800]/45 text-[11px] text-[#FF7A63] flex items-center gap-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                      <span>{chatError}</span>
-                    </div>
-                  )}
-                  <form onSubmit={handleSendMessage} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={draftText}
-                      onChange={(e) => {
-                        setDraftText(e.target.value);
-                        if (chatError) setChatError(null);
-                      }}
-                      placeholder={t.sendMessagePlaceholder}
-                      maxLength={580}
-                      className="flex-1 px-3 py-2 rounded-lg bg-[#060B16] border border-[#1B2D52] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#0088FF]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={sending || !draftText.trim()}
-                      className="px-3.5 py-2 rounded-lg bg-[#0088FF] hover:bg-[#1A9BFF] disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{t.send}</span>
-                    </button>
-                  </form>
-                </div>
-              </>
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
-                <ShieldCheck className="w-9 h-9 text-[#0088FF]/60" />
-                <div className="text-sm font-semibold text-slate-200">{t.friendsTitle}</div>
-                <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                  {t.noFriendsYet} Profanity and griefer language are automatically blocked, and you can block any user to cut off all communication.
-                </p>
+                <form
+                  onSubmit={handleSendMessage}
+                  className="p-3 border-t border-slate-800 bg-[#0A0F14] flex items-center gap-2 shrink-0"
+                >
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder={t.sendMessagePlaceholder}
+                    maxLength={500}
+                    className="flex-1 px-3 py-2 rounded-lg bg-[#0E151D] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingMsg || !chatInput.trim()}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {t.send}
+                  </button>
+                </form>
               </div>
             )}
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );
