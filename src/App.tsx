@@ -33,7 +33,7 @@ import type { LiveMatchResult } from './components/LiveMatchView';
 import type { LiveOpsTab } from './components/LiveOpsShopModal';
 import { ManagerAvatar, resolveAvatarConfig } from './components/ManagerAvatar';
 import { MusicControlWidget } from './components/MusicControlWidget';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator, PWAInstallButton, PWAStatusBanner } from './components/PWAInstallButton';
 import type { VideoPerkKey } from './components/VideoPerksModal';
 import { useLanguage } from './contexts/LanguageContext';
 import {
@@ -415,7 +415,22 @@ export default function App() {
     const initial = loadSavedCareers();
     return initial[0]?.id ?? null;
   });
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const viewParam = new URLSearchParams(window.location.search).get('view');
+    const allowed: ActiveTab[] = [
+      'overview',
+      'squad',
+      'scouting',
+      'transfers',
+      'training',
+      'campus',
+      'competitions',
+    ];
+    return viewParam && allowed.includes(viewParam as ActiveTab)
+      ? (viewParam as ActiveTab)
+      : 'overview';
+  });
   const [activeMatchFixture, setActiveMatchFixture] = useState<Fixture | null>(null);
   const [videoModalState, setVideoModalState] = useState<
     | { mode: 'stamina' }
@@ -5177,6 +5192,7 @@ export default function App() {
           </button>
         </div>
       )}
+      <PWAStatusBanner />
     </div>
   );
 }

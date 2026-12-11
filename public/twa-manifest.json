@@ -22,7 +22,26 @@
   },
   "appVersionName": "1.0.0",
   "appVersionCode": 1,
-  "shortcuts": [],
+  "shortcuts": [
+    {
+      "name": "Squad & Tactics",
+      "shortName": "Tactics",
+      "url": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/?view=squad",
+      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Transfer Auctions",
+      "shortName": "Transfers",
+      "url": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/?view=transfers",
+      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Club Campus",
+      "shortName": "Campus",
+      "url": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/?view=campus",
+      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+    }
+  ],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/manifest.webmanifest",
   "fallbackType": "customtabs",
@@ -42,5 +61,5 @@
   "isMetaQuest": false,
   "fullScopeUrl": "/",
   "minSdkVersion": 23,
-  "orientation": "landscape"
+  "orientation": "default"
 }

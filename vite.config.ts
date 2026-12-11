@@ -12,19 +12,38 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        injectRegister: false,
+        includeAssets: [
+          'favicon.ico',
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'screenshot-wide.jpg',
+          'screenshot-narrow.jpg',
+          'offline.html',
+        ],
         manifest: {
           id: '/',
           name: 'Club Legacy — Football Manager',
           short_name: 'Club Legacy',
-          description: 'Football management game with live 2D tactics, caricature club campus, bi-weekly events, regional leagues, and real-time friends chat.',
+          description:
+            'Next-generation football management game with live 2D matchday tactics, real-player transfer auctions, an 8-building club campus, custom kits, and global divisions.',
+          dir: 'ltr',
+          lang: 'en',
           theme_color: '#060B16',
           background_color: '#060B16',
           display: 'standalone',
-          orientation: 'landscape',
+          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+          orientation: 'any',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
           categories: ['games', 'sports'],
+          launch_handler: {
+            client_mode: 'navigate-existing',
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -45,8 +64,52 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          screenshots: [
+            {
+              src: '/screenshot-wide.jpg',
+              sizes: '1376x768',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label: 'Club Legacy live tactical pitch, formation board, and transfer hub',
+            },
+            {
+              src: '/screenshot-narrow.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Club Legacy mobile matchday scoreboard, 4-3-3 tactics, and club facilities',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Squad & Tactics',
+              short_name: 'Tactics',
+              description: 'Set your starting XI and matchday formation',
+              url: '/?view=squad',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Transfer Auctions',
+              short_name: 'Transfers',
+              description: 'Bid in live 4-minute player auctions',
+              url: '/?view=transfers',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Club Campus',
+              short_name: 'Campus',
+              description: 'Upgrade stadium, academy, and sponsors',
+              url: '/?view=campus',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
@@ -78,11 +141,26 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\.(?:png|jpg|jpeg|webp|svg|ico)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'club-legacy-images-cache',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {
           enabled: true,
           type: 'module',
+          navigateFallback: 'index.html',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

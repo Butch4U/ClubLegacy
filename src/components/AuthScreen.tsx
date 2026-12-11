@@ -11,6 +11,7 @@ import { ASSETS } from '../data/assets';
 import { auth, googleProvider, LoginProviderTag } from '../firebase';
 import { validateCleanText } from '../utils/contentFilter';
 import { MusicControlWidget } from './MusicControlWidget';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   onProviderSelected: (tag: LoginProviderTag) => void;
@@ -109,6 +110,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <PWAInstallButton />
+          <OfflineIndicator />
           <MusicControlWidget compact />
           <label className="flex items-center gap-2 text-xs text-slate-300">
             <Globe className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />

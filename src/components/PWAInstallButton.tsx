@@ -1,62 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Download, Smartphone, WifiOff } from 'lucide-react';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
+import React, { useState, useSyncExternalStore } from 'react';
+import { Download, RefreshCw, Smartphone, WifiOff, X } from 'lucide-react';
+import {
+  applyPwaUpdate,
+  dismissPwaUpdate,
+  getPwaState,
+  subscribePwaState,
+  triggerPwaInstall,
+} from '../utils/pwa';
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-
-  useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(userAgent));
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
-    };
-  }, []);
-
-  const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
-    }
-    return false;
-  };
+  const pwa = useSyncExternalStore(subscribePwaState, getPwaState, getPwaState);
 
   return {
-    isInstallable: Boolean(deferredPrompt),
-    isInstalled,
-    isIOS,
-    install,
+    isInstallable: Boolean(pwa.deferredPrompt),
+    isInstalled: pwa.isInstalled,
+    isIOS: pwa.isIOS,
+    isOnline: pwa.isOnline,
+    needRefresh: pwa.needRefresh,
+    offlineReady: pwa.offlineReady,
+    install: triggerPwaInstall,
   };
+}
+
+export function useOnlineStatus(): boolean {
+  const pwa = useSyncExternalStore(subscribePwaState, getPwaState, getPwaState);
+  return pwa.isOnline;
 }
 
 export const PWAInstallButton: React.FC = () => {
@@ -71,10 +39,10 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={() => void install()}
         title="Install Club Legacy App"
-        className="px-2 py-1.5 rounded-md border border-[#0088FF]/55 bg-[#0088FF]/20 hover:bg-[#0088FF]/30 text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+        className="px-2.5 py-1.5 rounded-md border border-[#0088FF]/55 bg-[#0088FF]/20 hover:bg-[#0088FF]/30 text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden lg:inline">Install App</span>
+        <span className="hidden sm:inline">Install App</span>
       </button>
     );
   }
@@ -86,18 +54,19 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           title="Install on iPhone / iPad"
-          className="px-2 py-1.5 rounded-md border border-[#0088FF]/50 bg-[#0D1629] hover:border-[#0088FF] text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+          className="px-2.5 py-1.5 rounded-md border border-[#0088FF]/50 bg-[#0D1629] hover:border-[#0088FF] text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
         >
           <Smartphone className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden lg:inline">Install</span>
+          <span className="hidden sm:inline">Install</span>
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4">
             <div className="w-full max-w-sm rounded-xl border border-[#0088FF]/50 bg-[#0D1629] p-5 shadow-2xl space-y-3">
               <h3 className="font-display text-xl font-bold text-white">Install Club Legacy</h3>
               <p className="text-xs text-slate-300 leading-relaxed">
-                1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.<br />
+                1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
+                <br />
                 2. Scroll down and tap <strong>Add to Home Screen</strong>.
               </p>
               <button
@@ -118,20 +87,7 @@ export const PWAInstallButton: React.FC = () => {
 };
 
 export const OfflineIndicator: React.FC = () => {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  const isOnline = useOnlineStatus();
 
   if (isOnline) return null;
 
@@ -142,6 +98,53 @@ export const OfflineIndicator: React.FC = () => {
     >
       <WifiOff className="w-3 h-3 shrink-0" />
       <span className="hidden xl:inline">Offline</span>
+    </div>
+  );
+};
+
+export const PWAStatusBanner: React.FC = () => {
+  const { isOnline, needRefresh } = usePWAInstall();
+
+  if (isOnline && !needRefresh) return null;
+
+  return (
+    <div className="fixed bottom-3 left-3 z-[65] flex flex-col gap-2 max-w-xs">
+      {!isOnline && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-[#FF2800]/55 bg-[#0D1629]/95 backdrop-blur px-3 py-2 text-xs text-slate-100 shadow-xl"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#FF5733] animate-pulse shrink-0" />
+          <span className="leading-snug">
+            Offline mode — saved career data is active.
+          </span>
+        </div>
+      )}
+
+      {needRefresh && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-3 py-2 text-xs text-slate-100 shadow-xl"
+        >
+          <RefreshCw className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+          <span className="flex-1 leading-snug">New version ready</span>
+          <button
+            type="button"
+            onClick={() => void applyPwaUpdate()}
+            className="px-2.5 py-1 rounded-md bg-[#0088FF] hover:bg-[#1A9BFF] text-white text-[11px] font-bold shrink-0 transition-colors"
+          >
+            Update
+          </button>
+          <button
+            type="button"
+            onClick={dismissPwaUpdate}
+            aria-label="Dismiss update notice"
+            className="p-1 rounded text-slate-400 hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };
