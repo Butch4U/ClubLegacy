@@ -120,7 +120,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
     void loadOfficialPayPalSdk(clientId, currency)
       .then((paypal) => {
         if (!active || !containerRef.current) return;
-        containerRef.current.innerHTML = '';
+        containerRef.current.replaceChildren();
 
         buttonsInstance = paypal.Buttons({
           style: {
@@ -208,7 +208,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
         void Promise.resolve(buttonsInstance.close()).catch(() => {});
       }
       if (containerRef.current) {
-        containerRef.current.innerHTML = '';
+        containerRef.current.replaceChildren();
       }
     };
   }, [clientId, currency, productId]);

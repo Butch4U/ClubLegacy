@@ -166,9 +166,10 @@ async function getPayPalAccessToken(): Promise<{
 }> {
   const cfg = getPayPalServerConfig();
   if (!cfg.configured) {
+    console.warn('PayPal Checkout unavailable: missing server PayPal credentials.');
     return {
       ok: false,
-      error: 'PayPal Checkout is not yet activated on the server. Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in server secrets.',
+      error: 'PayPal Checkout is temporarily unavailable. Please try again later.',
     };
   }
 
@@ -197,9 +198,10 @@ async function getPayPalAccessToken(): Promise<{
   });
 
   if (!tokenRes.ok) {
+    console.error(`PayPal OAuth authentication failed with HTTP ${tokenRes.status}.`);
     return {
       ok: false,
-      error: `PayPal OAuth authentication failed (${tokenRes.status}). Check PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, and PAYPAL_ENV.`,
+      error: 'PayPal authentication failed. Please try again shortly.',
     };
   }
 
@@ -302,6 +304,12 @@ async function verifyWithGooglePlayApi(
 }
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '64kb' }));
 
 // Dynamic Android Digital Asset Links for Google Play Trusted Web Activity (TWA)
@@ -359,23 +367,22 @@ app.get('/api/launch/status', (_req, res) => {
     googlePlayBillingLive,
     paypalConfigured: paypalCfg.configured,
     paypalEnv: paypalCfg.env,
-    paypalMerchantEmail: paypalCfg.merchantEmail,
     smtpConfigured,
     aiSupportLive,
     maxDailyVideos: MAX_DAILY_AD_REWARDS,
   });
 });
 
-// Public PayPal SDK configuration (NEVER returns PAYPAL_CLIENT_SECRET)
+// Public PayPal SDK configuration (NEVER returns secret keys or merchant PII)
 app.get('/api/billing/paypal/config', (_req, res) => {
   const cfg = getPayPalServerConfig();
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     configured: cfg.configured,
     clientId: cfg.configured ? cfg.clientId : '',
     env: cfg.env,
     currency: 'EUR',
-    merchantEmail: cfg.merchantEmail,
   });
 });
 
@@ -639,7 +646,7 @@ app.post('/api/billing/verify-google-play', async (req, res) => {
       cashGranted: skuInfo.cashGranted,
       boostShotsGranted: skuInfo.boostShotsGranted,
       orderTokenHash,
-      message: `${skuInfo.label} credited in Preview Sandbox mode (attach GOOGLE_PLAY_SERVICE_ACCOUNT_JSON for live Play verification).`,
+      message: `${skuInfo.label} credited in Preview Sandbox mode.`,
     });
   } catch (err) {
     console.error('Billing verify error:', err);
@@ -783,12 +790,12 @@ app.post('/api/support/chat', async (req, res) => {
       res.json({
         reply:
           languageCode === 'et'
-            ? 'AI toe server on hetkel võrguühenduseta režiimis, kuid saad oma probleemi alloleva nupu kaudu otse arendaja e-postile (devilz4thewin@gmail.com) saata.'
-            : 'The AI support service is currently running without an API key, but you can still escalate your issue directly to the developer email (devilz4thewin@gmail.com) below.',
+            ? 'AI toe server on hetkel võrguühenduseta režiimis, kuid saad oma probleemi alloleva nupu kaudu otse arendajale saata.'
+            : 'The AI support assistant is currently offline, but you can still escalate your issue directly to the support team below.',
         shouldEscalate: true,
         suggestedSummary: rawMessage.slice(0, 120),
         category: 'other',
-        diagnosis: 'GEMINI_API_KEY not configured on server; fallback escalation offered.',
+        diagnosis: 'Support assistant offline; fallback escalation offered.',
       });
       return;
     }
@@ -868,15 +875,20 @@ app.post('/api/support/escalate', async (req, res) => {
       return;
     }
 
-    const emailSubject = `[Club Legacy Support · ${category.toUpperCase()}] ${summary}`;
+    const safeSummary = summary.replace(/[\r\n]+/g, ' ').trim();
+    const safeCategory = category.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'bug';
+    const isValidReplyEmail =
+      !/[\r\n]/.test(userEmail) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail);
+
+    const emailSubject = `[Club Legacy Support · ${safeCategory.toUpperCase()}] ${safeSummary}`;
     const emailBody = [
       `Club Legacy Player Support Report`,
       `==================================`,
-      `Category: ${category}`,
+      `Category: ${safeCategory}`,
       `Language: ${language}`,
       `Manager: ${managerName} (${userEmail})`,
       `Club: ${clubName}`,
-      `Summary: ${summary}`,
+      `Summary: ${safeSummary}`,
       ``,
       `Details:`,
       details,
@@ -906,7 +918,7 @@ app.post('/api/support/escalate', async (req, res) => {
         await transporter.sendMail({
           from: process.env.SMTP_FROM || smtpUser,
           to: SUPPORT_RECIPIENT_EMAIL,
-          replyTo: userEmail.includes('@') ? userEmail : undefined,
+          replyTo: isValidReplyEmail ? userEmail : undefined,
           subject: emailSubject,
           text: emailBody,
         });

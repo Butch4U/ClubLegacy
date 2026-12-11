@@ -53,7 +53,6 @@ interface LaunchReadinessStatus {
   googlePlayBillingLive: boolean;
   paypalConfigured?: boolean;
   paypalEnv?: 'live' | 'sandbox';
-  paypalMerchantEmail?: string;
   smtpConfigured: boolean;
   aiSupportLive: boolean;
 }
@@ -668,8 +667,8 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                       label: 'Official PayPal Checkout',
                       ready: Boolean(launchStatus?.paypalConfigured),
                       note: launchStatus?.paypalConfigured
-                        ? `PayPal ${launchStatus.paypalEnv === 'sandbox' ? 'Sandbox' : 'Live'} · ${launchStatus.paypalMerchantEmail ?? 'laux89@gmail.com'}`
-                        : `Add keys · ${launchStatus?.paypalMerchantEmail ?? 'laux89@gmail.com'}`,
+                        ? `PayPal ${launchStatus.paypalEnv === 'sandbox' ? 'Sandbox' : 'Live'} Active`
+                        : 'Pending Activation',
                     },
                     {
                       label: 'Google Play Billing Bridge',

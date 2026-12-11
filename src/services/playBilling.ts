@@ -66,7 +66,6 @@ export interface PayPalPublicConfig {
   clientId: string;
   env: 'sandbox' | 'live';
   currency: 'EUR';
-  merchantEmail: string;
 }
 
 export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
@@ -78,7 +77,6 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
         clientId: '',
         env: 'live',
         currency: 'EUR',
-        merchantEmail: 'laux89@gmail.com',
       };
     }
     const data = await res.json();
@@ -87,10 +85,6 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
       clientId: typeof data.clientId === 'string' ? data.clientId : '',
       env: data.env === 'sandbox' ? 'sandbox' : 'live',
       currency: 'EUR',
-      merchantEmail:
-        typeof data.merchantEmail === 'string' && data.merchantEmail
-          ? data.merchantEmail
-          : 'laux89@gmail.com',
     };
   } catch {
     return {
@@ -98,7 +92,6 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
       clientId: '',
       env: 'live',
       currency: 'EUR',
-      merchantEmail: 'laux89@gmail.com',
     };
   }
 }

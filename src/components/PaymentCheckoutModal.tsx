@@ -209,16 +209,12 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
                 />
               </div>
             ) : (
-              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 space-y-1.5 text-xs text-amber-100">
+              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 space-y-1 text-xs text-amber-100">
                 <div className="font-semibold text-amber-200">
-                  Official PayPal Checkout configured for {paypalConfig?.merchantEmail || 'laux89@gmail.com'}
+                  PayPal Checkout is temporarily unavailable
                 </div>
                 <p className="text-[11px] text-amber-100/90 leading-relaxed">
-                  To activate live PayPal buttons, add{' '}
-                  <span className="font-mono text-white">PAYPAL_CLIENT_ID</span> and{' '}
-                  <span className="font-mono text-white">PAYPAL_CLIENT_SECRET</span> from{' '}
-                  <span className="font-mono text-white">developer.paypal.com</span> in your server
-                  environment secrets.
+                  Please try again shortly or use Google Play Billing below.
                 </p>
               </div>
             )}
