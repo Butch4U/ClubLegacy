@@ -195,7 +195,24 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#1B2D52] bg-[#081020] flex justify-end">
+        <div className="px-5 py-3 border-t border-[#1B2D52] bg-[#081020] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <a
+              href="/privacy-policy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sky-400 hover:text-sky-300 underline font-medium"
+            >
+              Full Privacy Policy
+            </a>
+            <a
+              href="/Club-Legacy-Privacy-Security-Data-Policy.docx"
+              download="Club-Legacy-Privacy-Security-Data-Policy.docx"
+              className="text-emerald-400 hover:text-emerald-300 underline font-medium"
+            >
+              Download Policy (.docx)
+            </a>
+          </div>
           <button
             type="button"
             onClick={onClose}

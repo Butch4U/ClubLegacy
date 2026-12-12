@@ -85,6 +85,15 @@ export function initPwaSupport(): void {
   });
 
   if ('serviceWorker' in navigator) {
+    const fallbackRegister = () => {
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then((reg) => {
+          if (reg.active) emit({ offlineReady: true });
+        })
+        .catch(() => {});
+    };
+
     try {
       updateSwFn = registerSW({
         immediate: true,
@@ -95,7 +104,10 @@ export function initPwaSupport(): void {
           emit({ offlineReady: true });
         },
         onRegisteredSW(_swUrl, registration) {
-          if (!registration) return;
+          if (!registration) {
+            fallbackRegister();
+            return;
+          }
           // Check for fresh app builds every 60 minutes while online
           window.setInterval(() => {
             if (navigator.onLine) {
@@ -103,12 +115,12 @@ export function initPwaSupport(): void {
             }
           }, 60 * 60 * 1000);
         },
-        onRegisterError(err) {
-          console.warn('Service worker registration notice:', err);
+        onRegisterError() {
+          fallbackRegister();
         },
       });
-    } catch (err) {
-      console.warn('PWA service worker setup skipped:', err);
+    } catch {
+      fallbackRegister();
     }
   }
 }

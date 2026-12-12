@@ -366,6 +366,72 @@ app.get(['/privacy-policy', '/privacy-policy.html'], (_req, res) => {
   res.sendFile(filePath);
 });
 
+// Downloadable Word (.docx) Privacy, Security & Data Policy document
+app.get('/Club-Legacy-Privacy-Security-Data-Policy.docx', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'Club-Legacy-Privacy-Security-Data-Policy.docx'),
+    path.resolve(process.cwd(), 'public', 'Club-Legacy-Privacy-Security-Data-Policy.docx'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Policy document not found.');
+    return;
+  }
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="Club-Legacy-Privacy-Security-Data-Policy.docx"'
+  );
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+// Always serve full Web App Manifest cleanly in both dev and production (PWABuilder & TWA compliant)
+app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'manifest.webmanifest'),
+    path.resolve(process.cwd(), 'public', 'manifest.webmanifest'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).json({ error: 'Manifest not found' });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+// Always serve real Service Worker JavaScript at /sw.js (never HTML fallback)
+app.get('/sw.js', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'sw.js'),
+    path.resolve(process.cwd(), 'public', 'sw.js'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Service worker not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.sendFile(filePath);
+});
+
+app.get('/workbox-:hash.js', (req, res, next) => {
+  const safeHash = String(req.params.hash || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeHash) return next();
+  const filePath = path.resolve(process.cwd(), 'dist', `workbox-${safeHash}.js`);
+  if (!fs.existsSync(filePath)) return next();
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(filePath);
+});
+
 // Dynamic Android Digital Asset Links for Google Play Trusted Web Activity (TWA)
 app.get('/.well-known/assetlinks.json', (_req, res) => {
   const packageName =
