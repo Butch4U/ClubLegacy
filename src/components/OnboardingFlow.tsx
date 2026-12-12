@@ -41,7 +41,9 @@ import {
 import { validateCleanText } from '../utils/contentFilter';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { ClubCrest } from './ClubCrest';
+import { HelpTip } from './HelpTip';
 import { DEFAULT_MALE_AVATAR, ManagerAvatar } from './ManagerAvatar';
+import { SpecialPlayerTag } from './SpecialPlayerTag';
 
 interface OnboardingFlowProps {
   savedCareers: CareerState[];
@@ -717,7 +719,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
                       <div className="md:col-span-8 space-y-3.5">
                         <div className="space-y-1.5">
-                          <div className="text-xs font-medium text-slate-300">Shield Shape</div>
+                          <div className="text-xs font-medium text-slate-300">Badge Shape</div>
                           <div className="flex flex-wrap gap-2">
                             {CREST_SHAPES.map((s) => (
                               <button
@@ -986,7 +988,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     >
                       <div className="text-xs font-semibold text-white">Start Month Day 1 (Round 1 / 22)</div>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        Begin a fresh 1-month division alongside matched managers and AI fill clubs (≤10 OVR gap).
+                        Begin a fresh 1-month 12-club division competing against rival managers from Round 1.
                       </p>
                     </button>
                     <button
@@ -1063,11 +1065,18 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
                 {/* Sample Core Players Preview */}
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-slate-200">
-                      Sample Squad Core (18 Players Generated on Signing)
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
+                      <span>Sample Squad Core (18 Players Generated on Signing)</span>
+                      <HelpTip
+                        title="Starting Squad & Red Prodigies"
+                        text="Every new club starts with 18 balanced players including 2 young U20 Prodigies tagged in red. Prodigies gain XP faster and grow toward elite potential ratings."
+                      />
                     </h3>
-                    <span className="text-xs text-slate-400">Includes 2 U20 Wonderkids</span>
+                    <span className="text-xs text-slate-400 inline-flex items-center gap-1.5">
+                      <span>Includes 2 U20</span>
+                      <SpecialPlayerTag label="PRODIGIES" />
+                    </span>
                   </div>
 
                   <div className="overflow-x-auto rounded-lg border border-slate-800">
@@ -1090,10 +1099,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                               <span className="text-emerald-400">{p.position}</span>
                             </td>
                             <td className="py-2.5 px-4 text-slate-100 font-medium">
-                              {p.name}
-                              {p.isWonderkid && (
-                                <span className="ml-2 text-xs text-amber-400 font-normal">· Wonderkid</span>
-                              )}
+                              <span className="inline-flex items-center gap-2">
+                                <span>{p.name}</span>
+                                {p.isWonderkid && <SpecialPlayerTag label="PRODIGY" />}
+                              </span>
                             </td>
                             <td className="py-2.5 px-4 text-right font-mono text-slate-300 tabular-nums">{p.age}</td>
                             <td className="py-2.5 px-4 text-right font-mono font-semibold text-white tabular-nums">{p.rating}</td>

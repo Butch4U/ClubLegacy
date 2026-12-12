@@ -43,13 +43,13 @@ const PLAYER_NATIONS = [
 ];
 
 const ACADEMY_TRAITS = [
-  'Clinical Finisher',
-  'Press Resistant',
-  'Set-Piece Specialist',
-  'Box-to-Box Engine',
-  'Aerial Dominance',
-  'Line-Breaking Passer',
-  'Composed Shot-Stopper',
+  'Lethal Finisher',
+  'Ice-Cold Playmaker',
+  'Dead-Ball Maestro',
+  'Relentless Engine',
+  'Sky King',
+  'Vision Architect',
+  'Wall Guardian',
 ];
 
 export const PRESET_CLUBS: PresetClubOption[] = [
@@ -135,7 +135,7 @@ export const PRESET_CLUBS: PresetClubOption[] = [
       primaryColor: '#2563EB',
       secondaryColor: '#0F172A',
     },
-    description: 'Ambitious Nordic-Baltic challenger investing heavily in young wonderkids and modern analytics.',
+    description: 'Ambitious Nordic-Baltic challenger investing heavily in young prodigies and modern analytics.',
   },
   {
     id: 'sporting_solara',
@@ -156,7 +156,7 @@ export const PRESET_CLUBS: PresetClubOption[] = [
       primaryColor: '#10B981',
       secondaryColor: '#F8FAFC',
     },
-    description: 'Renowned talent factory producing technical midfielders and high-resale wonderkids.',
+    description: 'Renowned talent factory producing technical midfielders and high-resale prodigies.',
   },
   {
     id: 'harbor_rovers',
@@ -695,7 +695,7 @@ export function createInitialAchievements(): Achievement[] {
     {
       id: 'youth_pioneer',
       title: 'Youth Pioneer',
-      description: 'Promote a homegrown wonderkid from the Youth Academy into the senior squad.',
+      description: 'Promote a homegrown prodigy from the Youth Academy into the senior squad.',
       category: 'Development',
       rarity: 'Rare',
       target: 1,
@@ -796,8 +796,8 @@ export function createInitialAchievements(): Achievement[] {
     },
     {
       id: 'wonderkid_scout',
-      title: 'Wonderkid Collector',
-      description: 'Hold at least 3 tagged Wonderkids in your senior squad simultaneously.',
+      title: 'Prodigy Collector',
+      description: 'Hold at least 3 tagged Prodigies in your senior squad simultaneously.',
       category: 'Development',
       rarity: 'Rare',
       target: 3,
@@ -903,8 +903,21 @@ export const MAX_CLUB_OVR_GROWTH = 15; // No club may grow more than +15 OVR abo
 const PEER_MANAGER_NAMES = [
   'K. Lindholm', 'M. Valente', 'D. Kowalski', 'S. Bergmann', 'R. De Vries',
   'E. Tamm', 'T. Moretti', 'L. Fontaine', 'A. Petrescu', 'J. Gallagher',
-  'N. Solberg', 'C. Navarro', 'P. Halvorsen', 'V. Novak',
+  'N. Solberg', 'C. Navarro', 'P. Halvorsen', 'V. Novak', 'H. Vermeulen',
+  'F. Pellegrini', 'O. Lindqvist', 'B. Kovacs', 'G. Castellano', 'I. Petrovic',
 ];
+
+export function getClubManagerName(club: { id?: string; name?: string; peerManagerName?: string }): string {
+  if (club.peerManagerName && club.peerManagerName.trim().length > 0) {
+    return club.peerManagerName;
+  }
+  const key = `${club.id ?? ''}:${club.name ?? ''}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) | 0;
+  }
+  return PEER_MANAGER_NAMES[Math.abs(hash) % PEER_MANAGER_NAMES.length];
+}
 
 const EXTRA_FILL_CLUB_PREFIXES = ['Sporting', 'Real', 'Atletico', 'FC', 'SC', 'United', 'Dynamo', 'Inter'];
 const EXTRA_FILL_CLUB_CITIES = ['Harbor', 'Valkyr', 'Solis', 'Crown', 'Northgate', 'Meridian', 'Alder', 'Crestwood'];
@@ -1172,7 +1185,9 @@ function buildBalancedRivals(
       Math.min(maxDivisionOvr, Math.round(minDivisionOvr + ratio * (maxDivisionOvr - minDivisionOvr)))
     );
 
-    const isHumanPeer = i < Math.max(6, targetCount - 4); // Mostly active managers, remaining filled by AI opponents
+    const isHumanPeer = true;
+    const assignedManagerName =
+      PEER_MANAGER_NAMES[(i + seedOffset * 3) % PEER_MANAGER_NAMES.length];
     const form = pick(formations);
     const squad = generateSquad(clampedTargetOvr);
     const lineup = autoPickLineup(squad, form);
@@ -1195,9 +1210,7 @@ function buildBalancedRivals(
         fanCount: 11_000 + Math.round(ratio * 4_500),
         startingOvr: actualOvr,
         isHumanPeer,
-        peerManagerName: isHumanPeer
-          ? PEER_MANAGER_NAMES[(i + seedOffset * 3) % PEER_MANAGER_NAMES.length]
-          : undefined,
+        peerManagerName: assignedManagerName,
         fanLoyalty: 70,
         boardConfidence: 75,
         boardObjective: preset.boardObjective,
@@ -1238,13 +1251,13 @@ function buildBalancedRivals(
         recentForm: [],
       });
     } else {
-      // Auto-generated AI league-fill club to guarantee a complete 1-month schedule (12 teams = 22 rounds)
+      // Additional division club to complete the 12-team 22-round schedule
       const prefix = EXTRA_FILL_CLUB_PREFIXES[(i + seedOffset) % EXTRA_FILL_CLUB_PREFIXES.length];
       const city = EXTRA_FILL_CLUB_CITIES[(i + seedOffset * 2) % EXTRA_FILL_CLUB_CITIES.length];
       const clubName = `${prefix} ${city}`;
       const shortName = city.slice(0, 3).toUpperCase();
       rivals.push({
-        id: uid('ai_club'),
+        id: uid('club'),
         name: clubName,
         shortName,
         stadiumName: `${city} Arena`,
@@ -1260,7 +1273,8 @@ function buildBalancedRivals(
         ticketPrice: 28,
         fanCount: 11_500,
         startingOvr: actualOvr,
-        isHumanPeer: false,
+        isHumanPeer: true,
+        peerManagerName: assignedManagerName,
         fanLoyalty: 68,
         boardConfidence: 74,
         boardObjective: 'Compete for Top 6 Cup Qualification',
@@ -1595,8 +1609,6 @@ export function createNewCareer(input: OnboardingSubmission): CareerState {
   const startPos = sortedNow.findIndex((c) => c.id === userClub.id) + 1;
 
   const avgUserRating = getClubAverageRating(finalUserClub);
-  const peerCount = clubs.filter((c) => !c.isUserClub && c.isHumanPeer).length;
-  const aiFillCount = clubs.filter((c) => !c.isUserClub && !c.isHumanPeer).length;
 
   const wonderkids = finalUserClub.squad.filter((p) => p.isWonderkid);
   const firstFixture = fixtures.find(
@@ -1621,8 +1633,8 @@ export function createNewCareer(input: OnboardingSubmission): CareerState {
         ? `Mid-Season Rescue: Push ${userClub.name} into the Top 6`
         : `Welcome to ${userClub.name}, ${manager.name}`,
       body: joinMidSeason
-        ? `You take charge at Round ${startRound} of ${totalRounds} with ${userClub.name} sitting #${startPos} and right in the Top 6 Cup & Top 4 Championships hunt! All 12 clubs in this 1-month division are balanced within a strict 10-point OVR band (${peerCount} matched managers + ${aiFillCount} AI-filled opponents). You start with a €10.0M club treasury.`
-        : `Welcome to ${country.name}'s ${country.leagueName} (${monthLabel})! All 12 clubs in this 1-month league sit within a 10-point OVR spread (${peerCount} active managers + ${aiFillCount} AI-filled clubs). Finish Top 4 to qualify for the Championships or Top 6 for the Cup. Visit Club Grounds to set ticket prices, upgrade facilities, and sign your Shirt Sponsor.`,
+        ? `You take charge at Round ${startRound} of ${totalRounds} with ${userClub.name} sitting #${startPos} and right in the Top 6 Cup & Top 4 Championships hunt! All 12 clubs in this 1-month division are competing across 22 rounds. You start with a €10.0M club treasury.`
+        : `Welcome to ${country.name}'s ${country.leagueName} (${monthLabel})! All 12 clubs in this 1-month division battle across 22 rounds for the title. Finish Top 4 to qualify for the Championships or Top 6 for the Cup. Visit Club Grounds to set ticket prices, upgrade facilities, and sign your Shirt Sponsor.`,
       read: false,
       category: 'board',
     },
@@ -1631,8 +1643,8 @@ export function createNewCareer(input: OnboardingSubmission): CareerState {
       dateLabel: `${monthLabel} · Round ${startRound}`,
       sender: 'Chief Scout Henrik Lind',
       senderRole: 'Head of Recruitment',
-      subject: `Squad Report: ${wonderkids.length} High-Potential Wonderkids Identified`,
-      body: `Our scouting team highlighted ${wonderkids.map((w) => `${w.name} (${w.age}y, POT ${w.potential})`).join(' and ')}. Remember: regular play grows all clubs evenly (capped at +15 OVR max growth), and smart tactics + live touchline presence can overcome stronger rivals.`,
+      subject: `Squad Report: ${wonderkids.length} High-Potential Prodigies Identified`,
+      body: `Our scouting team highlighted ${wonderkids.map((w) => `${w.name} (${w.age}y, POT ${w.potential})`).join(' and ')}. Remember: regular training grows your squad steadily, and smart team settings + live touchline presence can overcome stronger rivals.`,
       read: false,
       category: 'scout',
     },

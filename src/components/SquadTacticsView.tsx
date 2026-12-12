@@ -39,9 +39,14 @@ import {
   PressingIntensity,
   Tactics,
 } from '../types/game';
+import { buildTeamSettingsSuggestion, TacticalSuggestion } from '../utils/tacticalAdvisor';
+import { HelpTip } from './HelpTip';
+import { SpecialPlayerTag } from './SpecialPlayerTag';
 
 interface SquadTacticsViewProps {
   club: Club;
+  nextOpponent?: Club | null;
+  isNextMatchHome?: boolean;
   boostShots: number;
   videoRecoveriesRemaining: number;
   onUpdateTactics: (tactics: Tactics) => void;
@@ -93,6 +98,8 @@ function getLastName(name: string): string {
 
 export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
   club,
+  nextOpponent = null,
+  isNextMatchHome = true,
   boostShots,
   videoRecoveriesRemaining,
   onUpdateTactics,
@@ -106,6 +113,20 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
   const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
   const [strategyTab, setStrategyTab] = useState<Mentality>(club.tactics.mentality);
+  const [activeSuggestion, setActiveSuggestion] = useState<TacticalSuggestion | null>(null);
+  const [appliedSuggestionNote, setAppliedSuggestionNote] = useState(false);
+
+  const handleRequestSuggestion = () => {
+    setAppliedSuggestionNote(false);
+    setActiveSuggestion(buildTeamSettingsSuggestion(club, nextOpponent, isNextMatchHome));
+  };
+
+  const handleApplySuggestion = () => {
+    if (!activeSuggestion) return;
+    onUpdateTactics(activeSuggestion.tactics);
+    onAutoPick();
+    setAppliedSuggestionNote(true);
+  };
 
   const playerIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -190,8 +211,12 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
         <section className="md:col-span-7 rounded-xl border border-slate-800 bg-[#131B24] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div>
-              <h2 className="font-display text-2xl font-bold text-white leading-tight">
-                Matchday Lineup · {club.tactics.formation}
+              <h2 className="font-display text-2xl font-bold text-white leading-tight flex items-center gap-2">
+                <span>Matchday Lineup · {club.tactics.formation}</span>
+                <HelpTip
+                  title="Matchday Lineup & Swaps"
+                  text="Tap any starter or substitute to swap them instantly. Keep tired players fresh before kickoff — high starter stamina and natural positional fit boost match performance."
+                />
               </h2>
               <p className="text-xs text-slate-400">
                 {selectedId
@@ -493,17 +518,91 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
         {/* Right: Tactical Instructions + OSM Line Tactics Visual Control (5 cols) */}
         <section className="md:col-span-5 rounded-xl border border-slate-800 bg-[#131B24] p-4 space-y-4">
-          <div className="border-b border-slate-800 pb-3.5">
-            <h2 className="font-display text-2xl font-bold text-white">Tactical Instructions</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Set your formation, line movement orders, mentality, and pressing intensity.
-            </p>
+          <div className="border-b border-slate-800 pb-3.5 flex flex-wrap items-start justify-between gap-2.5">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                <span>Tactical Instructions</span>
+                <HelpTip
+                  title="Winning With Team Settings"
+                  text="Matching your formation, mentality, passing, pressing, and line instructions to your squad stamina and opponent style makes a huge difference — disciplined settings can upset stronger teams."
+                />
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Set your formation, line movement orders, mentality, and pressing intensity.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRequestSuggestion}
+              className="px-3 py-1.5 rounded-lg bg-[#0088FF]/20 hover:bg-[#0088FF]/30 border border-[#0088FF]/60 text-[#38BDF8] hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+              <span>Suggest Team Settings</span>
+            </button>
           </div>
+
+          {/* On-Demand Coach Team Settings Advisor (only shown when asked) */}
+          {activeSuggestion && (
+            <div className="rounded-xl border border-[#0088FF]/55 bg-[#091529] p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-mono text-[#38BDF8]">
+                    Coach Advisor · {activeSuggestion.venueLabel} · {activeSuggestion.styleTag}
+                  </div>
+                  <div className="text-sm font-bold text-white mt-0.5">{activeSuggestion.headline}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSuggestion(null)}
+                  className="text-[11px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded"
+                >
+                  Dismiss
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono text-emerald-300 bg-[#060E1C] rounded-lg px-2.5 py-2 border border-[#1B2D52]">
+                <span>{activeSuggestion.tactics.formation}</span>
+                <span className="text-slate-600">·</span>
+                <span className="capitalize">{activeSuggestion.tactics.mentality.replace('_', ' ')}</span>
+                <span className="text-slate-600">·</span>
+                <span className="capitalize">{activeSuggestion.tactics.passing} Pass</span>
+                <span className="text-slate-600">·</span>
+                <span className="capitalize">{activeSuggestion.tactics.pressing} Press</span>
+                <span className="text-slate-600">·</span>
+                <span className="capitalize">{activeSuggestion.tactics.tempo} Tempo</span>
+              </div>
+
+              <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-300 leading-relaxed">
+                {activeSuggestion.reasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleApplySuggestion}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors whitespace-nowrap"
+                >
+                  Apply Recommended Settings &amp; Best XI
+                </button>
+                {appliedSuggestionNote && (
+                  <span className="text-[11px] font-semibold text-emerald-400">Settings applied!</span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* OSM-Style Line Tactics Module with Live Mini Pitch Arrows */}
           <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold text-white">Line Tactics</div>
+              <div className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                <span>Line Tactics</span>
+                <HelpTip
+                  title="Line Movement Orders"
+                  text="Control how each unit moves off the ball. Pushing forwards and midfielders forward increases attacking threat; setting midfielders to Protect Defence and defenders to Defend Deep creates a rock-solid counter shell."
+                />
+              </div>
               <span className="text-[11px] font-mono text-slate-400">Live Match Impact</span>
             </div>
 
@@ -713,7 +812,13 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
           {/* Formation Picker */}
           <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-300">Formation</div>
+            <div className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+              <span>Formation</span>
+              <HelpTip
+                title="Formation Selection"
+                text="4-3-3 and 3-5-2 maximize attacking width; 4-2-3-1 controls midfield; 5-3-2 locks down dangerous opponents away from home."
+              />
+            </div>
             <div className="grid grid-cols-5 gap-1.5 p-1 rounded-lg bg-[#0B1117] border border-slate-800">
               {FORMATIONS.map((f) => (
                 <button
@@ -734,7 +839,13 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
           {/* Mentality */}
           <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-300">Match Mentality</div>
+            <div className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+              <span>Match Mentality</span>
+              <HelpTip
+                title="Match Mentality"
+                text="Defensive absorbs pressure and protects leads; Balanced adapts evenly; Attacking and All-Out commit extra players forward to chase goals."
+              />
+            </div>
             <div className="grid grid-cols-4 gap-1.5 p-1 rounded-lg bg-[#0B1117] border border-slate-800">
               {MENTALITIES.map((m) => (
                 <button
@@ -755,7 +866,13 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
           {/* Passing Style */}
           <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-300">Passing Style</div>
+            <div className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+              <span>Passing Style</span>
+              <HelpTip
+                title="Passing Style"
+                text="Short passing increases possession control; Direct passing launches rapid counter-attacks behind high defensive lines."
+              />
+            </div>
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#0B1117] border border-slate-800">
               {PASSING.map((p) => (
                 <button
@@ -776,7 +893,13 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
           {/* Pressing Intensity */}
           <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-300">Pressing Intensity</div>
+            <div className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+              <span>Pressing Intensity</span>
+              <HelpTip
+                title="Pressing Intensity"
+                text="High Press wins the ball high up the pitch and raises possession, but drains stamina faster. Low Block saves energy and stays compact."
+              />
+            </div>
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#0B1117] border border-slate-800">
               {PRESSING.map((pr) => (
                 <button
@@ -1151,11 +1274,7 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                             +{p.matchBoost} OVR
                           </span>
                         )}
-                        {p.isWonderkid && (
-                          <span className="text-xs text-amber-400 font-normal flex items-center gap-0.5">
-                            <Sparkles className="w-3 h-3" /> Wonderkid
-                          </span>
-                        )}
+                        {p.isWonderkid && <SpecialPlayerTag label="PRODIGY" />}
                       </div>
                       <div className="text-xs text-slate-400">
                         {p.nationality} · Form {p.form.toFixed(1)} · PAC {profile.skills.pace} · SHO {profile.skills.shooting} · PAS {profile.skills.passing}

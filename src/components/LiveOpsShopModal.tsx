@@ -686,7 +686,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                       note: activeAdLabel,
                     },
                     {
-                      label: 'AI Support & Email',
+                      label: 'Live Support & Email',
                       ready: Boolean(launchStatus?.aiSupportLive),
                       note: launchStatus?.smtpConfigured ? 'SMTP Live' : 'Firestore + Mailto',
                     },

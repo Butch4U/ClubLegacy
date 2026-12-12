@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   ArrowLeftRight,
@@ -11,6 +11,7 @@ import {
   Flame,
   Gift,
   Globe,
+  HelpCircle,
   LayoutDashboard,
   LogOut,
   Maximize2,
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 import type { AdminTestAction } from './components/AdminTestModal';
 import { AuthScreen } from './components/AuthScreen';
-import { ClubCrest } from './components/ClubCrest';
+import { GameLogo } from './components/GameLogo';
 import type { CompetitionsSubTab } from './components/CompetitionsAchievementsView';
 import type { FriendsDrawerTab } from './components/FriendsChatDrawer';
 import type { LiveMatchResult } from './components/LiveMatchView';
@@ -39,6 +40,7 @@ import type { VideoPerkKey } from './components/VideoPerksModal';
 import { useLanguage } from './contexts/LanguageContext';
 import {
   auth,
+  completePendingRedirectSignIn,
   db,
   ensureUserProfiles,
   FriendRequestPolicy,
@@ -97,6 +99,12 @@ const LiveOpsShopModal = lazy(() =>
 );
 const LogoMakerModal = lazy(() =>
   import('./components/LogoMakerModal').then((m) => ({ default: m.LogoMakerModal }))
+);
+const PrivacyAccountModal = lazy(() =>
+  import('./components/PrivacyAccountModal').then((m) => ({ default: m.PrivacyAccountModal }))
+);
+const TutorialOverlay = lazy(() =>
+  import('./components/TutorialOverlay').then((m) => ({ default: m.TutorialOverlay }))
 );
 const OnboardingFlow = lazy(() =>
   import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow }))
@@ -197,6 +205,7 @@ import { resolveClubKits } from './data/kitCatalog';
 import {
   SharedAuctionDoc,
   closeSharedAuction,
+  computeAuctionBidOutcome,
   getAuctionCycleInfo,
   placeSharedAuctionBid,
   publishUserAuctionListing,
@@ -474,6 +483,14 @@ export default function App() {
     capturePendingReferralCode()
   );
   const [supportOpen, setSupportOpen] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('club_legacy_tutorial_done_v1') !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [videoPerksOpen, setVideoPerksOpen] = useState(false);
   const [liveOpsModal, setLiveOpsModal] = useState<{ open: boolean; tab: LiveOpsTab }>({
     open: false,
@@ -557,14 +574,28 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
+    let resolved = false;
+    void completePendingRedirectSignIn();
     const unsub = onAuthStateChanged(auth, (user) => {
+      resolved = true;
       setFirebaseUser(user);
-      if (!user) {
+      if (user) {
+        setGuestMode(false);
+      } else {
         setSyncedAccount(null);
       }
       setAuthReady(true);
     });
-    return unsub;
+    // Failsafe so slow/offline Firebase initialization can never freeze the app on Loading screen
+    const fallbackTimer = window.setTimeout(() => {
+      if (!resolved) {
+        setAuthReady(true);
+      }
+    }, 4_000);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, []);
 
   const handleRequestLandscapeFullscreen = useCallback(async () => {
@@ -772,9 +803,17 @@ export default function App() {
               ? {
                   ...rawLot,
                   currentBid: Math.max(rawLot.currentBid, remote.currentBid),
-                  highestBidder: remote.highestBidder || rawLot.highestBidder,
-                  highestBidderUid: remote.highestBidderUid || rawLot.highestBidderUid,
-                  endsAtMs: remote.endsAtMs || rawLot.endsAtMs,
+                  highestBidder:
+                    remote.currentBid >= rawLot.currentBid && remote.highestBidder
+                      ? remote.highestBidder
+                      : rawLot.highestBidder,
+                  highestBidderUid:
+                    remote.currentBid >= rawLot.currentBid && remote.highestBidderUid
+                      ? remote.highestBidderUid
+                      : rawLot.highestBidderUid,
+                  endsAtMs: Math.max(rawLot.endsAtMs ?? 0, remote.endsAtMs ?? 0) || rawLot.endsAtMs,
+                  bidCount: Math.max(rawLot.bidCount ?? 0, remote.bidCount ?? 0),
+                  extensionCount: Math.max(rawLot.extensionCount ?? 0, remote.extensionCount ?? 0),
                   userHasBid:
                     rawLot.userHasBid ||
                     Boolean(currentUid && remote.highestBidderUid === currentUid),
@@ -928,6 +967,8 @@ export default function App() {
               lot.endsAtMs !== lotEndsAtMs ||
               lot.currentBid !== rawLot.currentBid ||
               lot.highestBidder !== rawLot.highestBidder ||
+              lot.extensionCount !== rawLot.extensionCount ||
+              lot.bidCount !== rawLot.bidCount ||
               lot.userHasBid !== rawLot.userHasBid
             ) {
               marketChanged = true;
@@ -1101,6 +1142,10 @@ export default function App() {
     [career, showToast]
   );
 
+  const handleCloseVideoModal = useCallback(() => {
+    setVideoModalState(null);
+  }, []);
+
   // Sync Firebase user profile & public manager card whenever auth/club/language updates
   useEffect(() => {
     if (!firebaseUser) return;
@@ -1120,7 +1165,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [firebaseUser, loginProviderTag, langCode, userClub?.name]);
+  }, [firebaseUser, firebaseUser?.displayName, loginProviderTag, langCode, userClub?.name]);
 
   // Auto-backfill any newly added achievements onto existing saved careers
   useEffect(() => {
@@ -1310,11 +1355,42 @@ export default function App() {
       setAdminModalOpen(false);
       setFriendsOpen(false);
       setSupportOpen(false);
+      setPrivacyModalOpen(false);
       setVideoPerksOpen(false);
       setActiveCareerId(null);
     } catch (err) {
       console.error('Sign out error:', err);
     }
+  };
+
+  const handleClearLocalSaves = () => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    setSavedCareers([]);
+    setActiveCareerId(null);
+    setShowCreateClubScreen(true);
+    showToast('Local Saves Cleared', 'All locally stored careers on this device were removed.');
+  };
+
+  const handleAccountDeleted = () => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    setSavedCareers([]);
+    setActiveCareerId(null);
+    setGuestMode(false);
+    setSyncedAccount(null);
+    setAdminModalOpen(false);
+    setFriendsOpen(false);
+    setSupportOpen(false);
+    setPrivacyModalOpen(false);
+    setVideoPerksOpen(false);
+    showToast('Account Deleted', 'Your Club Legacy account and profile data have been permanently deleted.');
   };
 
   const handlePromptSignInFromGuest = () => {
@@ -1326,6 +1402,197 @@ export default function App() {
 
   const handleRunAdminAction = (action: AdminTestAction) => {
     if (!career || !userClub) return;
+
+    if (action === 'unlock_all_premium') {
+      updateCareer((c) => ({
+        ...c,
+        unlockedKitAddons: [
+          'kit_addon_patterns',
+          'kit_addon_metallics',
+          'kit_addon_finishes',
+          'kit_addon_print',
+        ],
+        unlockedLogoFonts: [
+          'sans_bold',
+          'condensed',
+          'serif_royal',
+          'mono_tech',
+          'ultra_display',
+          'gothic_crest',
+          'italic_speed',
+          'championship_script',
+        ],
+        unlockedRareEmblems: [
+          'goat_phoenix',
+          'goat_dragon',
+          'goat_obsidian_crown',
+          'goat_titan_wing',
+        ],
+        scoutPassTier: 'pack_1499',
+        scoutPassMatchesLeft: 99,
+        scoutPassSeason: c.season,
+      }));
+      soundEngine.playAchievement();
+      showToast(
+        'Admin: All Premium Content Unlocked',
+        'All 4 Kit Add-ons, all Badge Fonts, all Rare Emblems & Season Pro Scout Pass active.'
+      );
+      return;
+    }
+
+    if (action === 'max_campus_all') {
+      updateCareer((c) => ({
+        ...c,
+        clubs: c.clubs.map((cl) => {
+          if (cl.id !== c.userClubId) return cl;
+          return {
+            ...cl,
+            facilities: {
+              stadiumLevel: MAX_FACILITY_LEVEL,
+              trainingLevel: MAX_FACILITY_LEVEL,
+              academyLevel: MAX_FACILITY_LEVEL,
+              medicalLevel: MAX_FACILITY_LEVEL,
+              parkingLevel: MAX_FACILITY_LEVEL,
+              foodCourtLevel: MAX_FACILITY_LEVEL,
+              merchStoreLevel: MAX_FACILITY_LEVEL,
+              museumLevel: MAX_FACILITY_LEVEL,
+            },
+            facilityCondition: createInitialFacilityCondition(100),
+            facilityUpgrades: {},
+          };
+        }),
+      }));
+      soundEngine.playAchievement();
+      showToast(
+        'Admin: All 8 Campus Buildings Maxed',
+        'Every facility upgraded to Lv.10 at 100% condition.'
+      );
+      return;
+    }
+
+    if (action === 'test_ad_modal') {
+      setAdminModalOpen(false);
+      setVideoModalState({ mode: 'cash' });
+      return;
+    }
+
+    if (action === 'test_auction_final_10s') {
+      const nowTestMs = Date.now();
+      updateCareer((c) => {
+        const club = c.clubs.find((cl) => cl.id === c.userClubId);
+        if (!club) return c;
+        const targetIdx = c.transferMarket.findIndex(
+          (lot) => !lot.isUserListing && lot.sellerClubId !== club.id
+        );
+        if (targetIdx < 0) return c;
+        const target = c.transferMarket[targetIdx];
+        const nextMarket = c.transferMarket.map((lot, idx) =>
+          idx === targetIdx
+            ? {
+                ...lot,
+                endsAtMs: nowTestMs + 9_000,
+                endsAtRoundTick: 9,
+                highestBidder: 'Rival FC (Test)',
+                highestBidderUid: 'admin_test_rival',
+                currentBid: Math.max(lot.askingPrice, lot.currentBid),
+                bidCount: Math.max(1, lot.bidCount ?? 1),
+              }
+            : lot
+        );
+        showToast(
+          `Auction Test Ready: ${target.player.name}`,
+          'Timer set to 00:09 — place a bid now to watch the 10-second soft-close extension!'
+        );
+        return { ...c, transferMarket: nextMarket };
+      });
+      setAdminModalOpen(false);
+      setActiveTab('transfers');
+      return;
+    }
+
+    if (action === 'simulate_referral_progress') {
+      updateCareer((c) => {
+        const cur = c.referralStats ?? {
+          invitedCount: 0,
+          friendsWith3Wins: 0,
+          friendsCampusBuilt: 0,
+          friendsElite: 0,
+          claimedBonusIds: [],
+        };
+        const nextStats = {
+          ...cur,
+          invitedCount: cur.invitedCount + 1,
+          friendsWith3Wins: cur.friendsWith3Wins + 1,
+          friendsCampusBuilt: cur.friendsCampusBuilt + 1,
+          friendsElite: cur.friendsElite + 1,
+        };
+        const nextAchievements = c.achievements.map((ach) => {
+          if (ach.id === 'ach_invite_1' || ach.id === 'ach_invite_3') {
+            const p = Math.min(ach.target, nextStats.invitedCount);
+            return {
+              ...ach,
+              progress: p,
+              unlockedAt: p >= ach.target && !ach.unlockedAt ? new Date().toISOString() : ach.unlockedAt,
+            };
+          }
+          if (ach.id === 'ach_friend_wins') {
+            const p = Math.min(ach.target, nextStats.friendsWith3Wins);
+            return {
+              ...ach,
+              progress: p,
+              unlockedAt: p >= ach.target && !ach.unlockedAt ? new Date().toISOString() : ach.unlockedAt,
+            };
+          }
+          if (ach.id === 'ach_friend_campus') {
+            const p = Math.min(ach.target, nextStats.friendsCampusBuilt);
+            return {
+              ...ach,
+              progress: p,
+              unlockedAt: p >= ach.target && !ach.unlockedAt ? new Date().toISOString() : ach.unlockedAt,
+            };
+          }
+          if (ach.id === 'ach_friend_elite') {
+            const p = Math.min(ach.target, nextStats.friendsElite);
+            return {
+              ...ach,
+              progress: p,
+              unlockedAt: p >= ach.target && !ach.unlockedAt ? new Date().toISOString() : ach.unlockedAt,
+            };
+          }
+          return ach;
+        });
+        return {
+          ...c,
+          referralStats: nextStats,
+          achievements: nextAchievements,
+        };
+      });
+      soundEngine.playAchievement();
+      showToast(
+        'Admin: Referral Milestone Simulated',
+        'Invited friend progress (+1) applied — check Friends -> Invite & Achievements.'
+      );
+      return;
+    }
+
+    if (action === 'grant_collection_card') {
+      updateCareer((c) => {
+        const afterPull = applyCollectionPackPulls(c, 1, 0, 'Admin Test Grant');
+        return {
+          ...afterPull,
+          clubs: afterPull.clubs.map((cl) =>
+            cl.id === afterPull.userClubId
+              ? {
+                  ...cl,
+                  fanLoyalty: Math.min(100, cl.fanLoyalty + 25),
+                  fanCount: (cl.fanCount ?? 12000) + 5000,
+                }
+              : cl
+          ),
+        };
+      });
+      return;
+    }
 
     if (action === 'finish_campus_builds') {
       updateCareer((c) => {
@@ -1750,7 +2017,7 @@ export default function App() {
     }));
     setLogoMakerOpen(false);
     soundEngine.playAchievement();
-    showToast('Club Logo Updated', 'Your custom crest is now live across the hub, kits, and league.');
+    showToast('Club Badge Updated', 'Your custom badge is now live across the hub, kits, and league.');
   };
 
   const handleSaveClubKits = (kits: ClubKits) => {
@@ -2451,7 +2718,7 @@ export default function App() {
             sender: 'Board of Directors',
             senderRole: 'Qualification Confirmed',
             subject: `Top 4 Secured (#${finalPos}): Qualified for Championships & Cup!`,
-            body: `Finishing #${finalPos} secures ${club.name} a prestigious Top 4 Championships berth (plus Cup qualification). Next month's league will re-seed all clubs strictly within a 10-point OVR band.`,
+            body: `Finishing #${finalPos} secures ${club.name} a prestigious Top 4 Championships berth (plus Cup qualification). Next month's league will re-seed clubs by current strength for a fresh 22-round season.`,
             read: false,
             category: 'board',
           });
@@ -2656,8 +2923,6 @@ export default function App() {
       const reseeded = reseedMonthlyDivision(resetUserClub, c.countryId ?? 'nordia', nextSeason);
       const nextMonthLabel = getMonthSeasonLabel(nextSeason);
       const newRivals = reseeded.clubs.filter((cl) => !cl.isUserClub);
-      const peerCount = newRivals.filter((cl) => cl.isHumanPeer).length;
-      const aiFillCount = newRivals.length - peerCount;
 
       showToast(
         `${nextMonthLabel} Division Re-Seeded`,
@@ -2712,7 +2977,7 @@ export default function App() {
             sender: 'League Competition Office',
             senderRole: 'Monthly Re-Seeding',
             subject: `New 1-Month Division Formed (Tier ${reseeded.divisionTier})`,
-            body: `Clubs have been re-seeded by current strength into a balanced 12-team league (${peerCount} active managers + ${aiFillCount} AI-filled opponents) with a strict 10-point OVR maximum gap. Finish Top 4 for Championships or Top 6 for the Cup!`,
+            body: `Clubs have been re-seeded by current strength into a balanced 12-team division for the new month. Finish Top 4 for Championships or Top 6 for the Cup!`,
             read: false,
             category: 'board',
           },
@@ -2743,8 +3008,9 @@ export default function App() {
     });
   };
 
-  // Transfers Handlers (User-Only 4-Minute Live Auction · 100% Seller Payout)
-  const handlePlaceBid = (targetId: string) => {
+  // Transfers Handlers (User-Only 4-Minute Live Auction · Real Auction Rules + 10s Soft-Close · 100% Seller Payout)
+  const handlePlaceBid = (targetId: string, customAmount?: number) => {
+    const nowBidMs = Date.now();
     const activeCareer = savedCareers.find((item) => item.id === activeCareerId);
     const activeUserClub = activeCareer?.clubs.find((cl) => cl.id === activeCareer.userClubId);
     const remoteMatch = sharedAuctions.find((d) => d.lotId === targetId);
@@ -2752,7 +3018,7 @@ export default function App() {
     const effectiveLot =
       localLot ??
       (remoteMatch
-        ? sharedAuctionToTarget(remoteMatch, firebaseUser?.uid ?? null, Date.now())
+        ? sharedAuctionToTarget(remoteMatch, firebaseUser?.uid ?? null, nowBidMs)
         : undefined);
 
     if (!activeCareer || !activeUserClub || !effectiveLot) return;
@@ -2768,35 +3034,100 @@ export default function App() {
       Boolean(effectiveLot.highestBidder) &&
       effectiveLot.highestBidder !== 'No Bids Yet' &&
       effectiveLot.highestBidder !== 'Open Lot';
-    const nextBid = hasBids
-      ? effectiveLot.currentBid + effectiveLot.minIncrement
-      : effectiveLot.askingPrice;
 
-    if (activeUserClub.budget < nextBid) return;
-
-    soundEngine.playTick();
-    showToast(
-      `User Bid Placed: ${effectiveLot.player.name}`,
-      `You lead at ${formatMoney(nextBid)} until the 4-minute auction closes.`
-    );
-
-    if (firebaseUser) {
-      void placeSharedAuctionBid({
-        user: firebaseUser,
-        club: activeUserClub,
-        lot: effectiveLot,
-        bidAmount: nextBid,
-      });
+    // Real Auction Rule: No outbidding yourself
+    const alreadyLeading =
+      hasBids &&
+      (effectiveLot.highestBidder === activeUserClub.name ||
+        Boolean(currentUid && effectiveLot.highestBidderUid === currentUid));
+    if (alreadyLeading) {
+      showToast('Already Leading', `You already hold the highest bid on ${effectiveLot.player.name}.`);
+      return;
     }
+
+    const cycle = getAuctionCycleInfo(nowBidMs);
+    const currentEndsAtMs =
+      effectiveLot.endsAtMs ??
+      (effectiveLot.endsAtRoundTick > 0
+        ? nowBidMs + effectiveLot.endsAtRoundTick * 1000
+        : cycle.endsAtMs);
+
+    // Real Auction Rule: Strict Closing Gavel + 10-Second Anti-Sniping Soft-Close Extension
+    const bidOutcome = computeAuctionBidOutcome({
+      currentEndsAtMs,
+      currentBid: effectiveLot.currentBid,
+      askingPrice: effectiveLot.askingPrice,
+      minIncrement: effectiveLot.minIncrement,
+      hasBids,
+      extensionCount: effectiveLot.extensionCount ?? 0,
+      requestedBid: customAmount,
+      nowMs: nowBidMs,
+    });
+
+    if (!bidOutcome.allowed) {
+      showToast('Auction Closed', `Bidding on ${effectiveLot.player.name} has already ended at 00:00.`);
+      return;
+    }
+
+    // Real Auction Rule: Escrowed Bidding Power (funds committed to other active leading bids are reserved)
+    const committedEscrow = activeCareer.transferMarket.reduce((sum, lot) => {
+      if (lot.id === targetId) return sum;
+      const lotIsMine =
+        Boolean(lot.isUserListing) ||
+        lot.sellerClubId === activeUserClub.id ||
+        Boolean(currentUid && lot.sellerUid === currentUid);
+      if (lotIsMine) return sum;
+      const lotHasBids =
+        Boolean(lot.highestBidder) &&
+        lot.highestBidder !== 'No Bids Yet' &&
+        lot.highestBidder !== 'Open Lot';
+      const lotUserLeads =
+        lotHasBids &&
+        (lot.highestBidder === activeUserClub.name ||
+          Boolean(currentUid && lot.highestBidderUid === currentUid));
+      return lotUserLeads ? sum + lot.currentBid : sum;
+    }, 0);
+
+    const availableBudget = Math.max(0, activeUserClub.budget - committedEscrow);
+    if (availableBudget < bidOutcome.finalBid) {
+      showToast(
+        'Insufficient Available Funds',
+        `You need ${formatMoney(bidOutcome.finalBid)} available (${formatMoney(committedEscrow)} is escrowed in other active bids).`
+      );
+      return;
+    }
+
+    const nextBidCount = (effectiveLot.bidCount ?? (hasBids ? 1 : 0)) + 1;
+
+    if (bidOutcome.extended) {
+      soundEngine.playAchievement();
+      showToast(
+        `Bid Placed · +10s Soft-Close Extended!`,
+        `You lead on ${effectiveLot.player.name} at ${formatMoney(bidOutcome.finalBid)} — countdown reset to 00:10 (OT ×${bidOutcome.nextExtensionCount}).`
+      );
+    } else {
+      soundEngine.playTick();
+      showToast(
+        `Binding Bid Placed: ${effectiveLot.player.name}`,
+        `You lead at ${formatMoney(bidOutcome.finalBid)} — funds escrowed until outbid or won.`
+      );
+    }
+
+    const previousSnapshot = { ...effectiveLot };
 
     updateCareer((c) => {
       const existsInLocal = c.transferMarket.some((t) => t.id === targetId);
       const updatedLot = {
         ...effectiveLot,
         isAuction: true,
-        currentBid: nextBid,
+        currentBid: bidOutcome.finalBid,
         highestBidder: activeUserClub.name,
         highestBidderUid: currentUid ?? activeUserClub.id,
+        endsAtMs: bidOutcome.nextEndsAtMs,
+        endsAtRoundTick: Math.max(1, Math.ceil((bidOutcome.nextEndsAtMs - nowBidMs) / 1000)),
+        bidCount: nextBidCount,
+        extensionCount: bidOutcome.nextExtensionCount,
+        lastBidAtMs: nowBidMs,
         userHasBid: true,
       };
       return {
@@ -2806,6 +3137,52 @@ export default function App() {
           : [updatedLot, ...c.transferMarket],
       };
     });
+
+    if (firebaseUser) {
+      void placeSharedAuctionBid({
+        user: firebaseUser,
+        club: activeUserClub,
+        lot: effectiveLot,
+        bidAmount: bidOutcome.finalBid,
+      }).then((txRes) => {
+        if (txRes.ok) {
+          if (typeof txRes.endsAtMs === 'number') {
+            updateCareer((c) => ({
+              ...c,
+              transferMarket: c.transferMarket.map((t) =>
+                t.id === targetId
+                  ? {
+                      ...t,
+                      currentBid: txRes.finalBid ?? t.currentBid,
+                      endsAtMs: txRes.endsAtMs,
+                      extensionCount: txRes.extensionCount ?? t.extensionCount,
+                      bidCount: txRes.bidCount ?? t.bidCount,
+                    }
+                  : t
+              ),
+            }));
+          }
+          return;
+        }
+        // Reconcile atomic auction race rejections (e.g., rival bid beat us or lot closed simultaneously)
+        if (txRes.reason === 'outbid' || txRes.reason === 'closed') {
+          updateCareer((c) => ({
+            ...c,
+            transferMarket: c.transferMarket.map((t) =>
+              t.id === targetId ? previousSnapshot : t
+            ),
+          }));
+          showToast(
+            txRes.reason === 'closed' ? 'Auction Just Closed' : 'Outbid Simultaneously',
+            txRes.reason === 'closed'
+              ? `${effectiveLot.player.name} closed right as your bid arrived.`
+              : `A rival manager raised the bid first — minimum bid is now ${formatMoney(
+                  txRes.finalBid ?? bidOutcome.finalBid + effectiveLot.minIncrement
+                )}.`
+          );
+        }
+      });
+    }
   };
 
   const handleListPlayerForAuction = (playerId: string, askingPrice: number) => {
@@ -3708,7 +4085,7 @@ export default function App() {
         const askingPrice = Math.max(450_000, Math.round((discovered.value * 0.9) / 50_000) * 50_000);
         soundEngine.playAchievement();
         showToast(
-          `Free Wonderkid Scouted: ${discovered.name}`,
+          `Free Prodigy Scouted: ${discovered.name}`,
           `${pos} · Age ${discovered.age} · OVR ${discovered.rating} / POT ${discovered.potential} added to Transfers!`
         );
         const cycle = getAuctionCycleInfo(Date.now());
@@ -4443,6 +4820,14 @@ export default function App() {
             </select>
             <button
               type="button"
+              onClick={() => setPrivacyModalOpen(true)}
+              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-emerald-300 hover:bg-emerald-500/15 flex items-center gap-1"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Privacy &amp; Data</span>
+            </button>
+            <button
+              type="button"
               onClick={handleSignOut}
               className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-rose-300 hover:bg-rose-500/15 flex items-center gap-1"
             >
@@ -4503,6 +4888,16 @@ export default function App() {
               onClose={() => setSupportOpen(false)}
             />
           )}
+          {privacyModalOpen && (
+            <PrivacyAccountModal
+              open
+              account={guestMode ? null : syncedAccount}
+              isGuestMode={guestMode}
+              onClose={() => setPrivacyModalOpen(false)}
+              onAccountDeleted={handleAccountDeleted}
+              onClearLocalSaves={handleClearLocalSaves}
+            />
+          )}
         </Suspense>
       </div>
     );
@@ -4552,21 +4947,21 @@ export default function App() {
         {/* Always-Visible Landscape Navigation Rail (Electric Blue & Ferrari Red Theme) */}
         <aside className="w-[68px] sm:w-[76px] xl:w-[208px] border-r border-[#1B2D52] bg-[#081020] flex flex-col justify-between shrink-0 h-full overflow-y-auto">
           <div>
-            {/* Club Identity (Click to Open Logo Maker Kit) */}
+            {/* Club Legacy Game Logo (Top-Left Brand Corner) */}
             <button
               type="button"
               disabled={Boolean(activeMatchFixture)}
-              onClick={() => setLogoMakerOpen(true)}
-              title="Open Club Logo Maker Kit"
+              onClick={() => setActiveTab('overview')}
+              title="Club Legacy — Home Hub"
               className="w-full px-2 py-2.5 xl:px-4 xl:py-3 border-b border-[#1B2D52] flex items-center justify-center xl:justify-start gap-2.5 hover:bg-[#101C36] disabled:opacity-60 transition-colors text-left"
             >
-              <ClubCrest crest={userClub.crest} size={34} />
+              <GameLogo size={42} className="rounded-lg shadow-sm ring-1 ring-white/10" />
               <div className="hidden xl:block min-w-0">
-                <div className="font-display text-lg font-bold text-white leading-tight truncate">
-                  {userClub.name}
+                <div className="font-display text-lg font-bold tracking-wide text-white leading-tight truncate">
+                  CLUB LEGACY
                 </div>
                 <div className="text-[11px] font-mono text-[#38BDF8] truncate">
-                  {career.countryName ? `${career.countryName} · ` : ''}S{career.season} R{career.currentRound}
+                  {userClub.name} · S{career.season} R{career.currentRound}
                 </div>
               </div>
             </button>
@@ -4646,6 +5041,26 @@ export default function App() {
                 <span className="hidden xl:inline">New Club</span>
               </button>
             </div>
+            <button
+              type="button"
+              disabled={Boolean(activeMatchFixture)}
+              onClick={() => setTutorialOpen(true)}
+              title="Open Manager Tutorial"
+              className="w-full py-1 px-2 rounded-md border border-[#1B2D52]/80 text-[10px] font-medium text-[#38BDF8] hover:text-white hover:border-[#0088FF]/50 hover:bg-[#0088FF]/15 disabled:opacity-40 transition-colors flex items-center justify-center gap-1 whitespace-nowrap"
+            >
+              <HelpCircle className="w-3 h-3" />
+              <span className="hidden xl:inline">Tutorial</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(activeMatchFixture)}
+              onClick={() => setPrivacyModalOpen(true)}
+              title="Privacy Policy & Account Data"
+              className="w-full py-1 px-2 rounded-md border border-[#1B2D52]/80 text-[10px] font-medium text-emerald-400/90 hover:text-emerald-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 disabled:opacity-40 transition-colors flex items-center justify-center gap-1 whitespace-nowrap"
+            >
+              <Shield className="w-3 h-3" />
+              <span className="hidden xl:inline">Privacy &amp; Data</span>
+            </button>
             <button
               type="button"
               disabled={Boolean(activeMatchFixture)}
@@ -4758,6 +5173,32 @@ export default function App() {
                 >
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">Admin</span>
+                </button>
+              )}
+
+              {!syncedAccount?.isAdmin && syncedAccount?.isPendingAdminVerification && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!auth.currentUser) return;
+                    try {
+                      await sendEmailVerification(auth.currentUser);
+                      showToast(
+                        'Verification Email Sent',
+                        `Check ${syncedAccount.email} and confirm your email (or sign in with Google) to activate Admin rights.`
+                      );
+                    } catch {
+                      showToast(
+                        'Admin Verification Needed',
+                        'Sign in with Google for instant verified Admin access.'
+                      );
+                    }
+                  }}
+                  title="Verify your admin email or sign in with Google to activate Admin controls"
+                  className="px-2 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Verify Admin</span>
                 </button>
               )}
 
@@ -4933,6 +5374,20 @@ export default function App() {
                 ) : activeTab === 'squad' ? (
                   <SquadTacticsView
                     club={userClub}
+                    nextOpponent={
+                      nextLeagueFixture
+                        ? career.clubs.find(
+                            (cl) =>
+                              cl.id ===
+                              (nextLeagueFixture.homeClubId === userClub.id
+                                ? nextLeagueFixture.awayClubId
+                                : nextLeagueFixture.homeClubId)
+                          ) ?? null
+                        : null
+                    }
+                    isNextMatchHome={
+                      nextLeagueFixture ? nextLeagueFixture.homeClubId === userClub.id : true
+                    }
                     boostShots={career.boostShots ?? 7}
                     videoRecoveriesRemaining={Math.min(
                       getDailyVideosRemaining(career, nowMs),
@@ -5245,11 +5700,11 @@ export default function App() {
           videoModalState?.mode === 'unlock_logo_font'
             ? ({
                 partnerLabel: 'Club Brand Studio · Sponsored Spot',
-                title: `Unlock Crest Font: ${videoModalState.fontLabel}`,
+                title: `Unlock Badge Font: ${videoModalState.fontLabel}`,
                 headlineRunning: 'Forging Your Custom Club Identity.',
                 headlineDone: `${videoModalState.fontLabel} Font Unlocked`,
-                descRunning: `Watch this short sponsor video to permanently unlock the ${videoModalState.fontLabel} typography in your Club Logo Maker Kit.`,
-                descDone: `${videoModalState.fontLabel} is ready to apply to your club crest!`,
+                descRunning: `Watch this short sponsor video to permanently unlock the ${videoModalState.fontLabel} typography in your Club Badge Maker.`,
+                descDone: `${videoModalState.fontLabel} is ready to apply to your club badge!`,
                 claimLabel: `Unlock ${videoModalState.fontLabel}`,
                 image: ASSETS.stadiumHero,
               } satisfies SponsorVideoConfig)
@@ -5360,13 +5815,13 @@ export default function App() {
             : videoModalState?.mode === 'free_scout'
             ? ({
                 partnerLabel: 'Global Scouting Network · Sponsored Spot',
-                title: 'Free Wonderkid Scout Mission',
+                title: 'Free Prodigy Scout Mission',
                 headlineRunning: 'Scanning Global Talent Hotspots.',
-                headlineDone: 'Wonderkid Report Ready',
+                headlineDone: 'Prodigy Report Ready',
                 descRunning:
-                  'Watch this short spot to run a free Global Scout Mission (€350K fee waived) and uncover a high-potential wonderkid.',
-                descDone: 'Your scout has identified an elite wonderkid ready to be added to the transfer market.',
-                claimLabel: 'Reveal Free Wonderkid',
+                  'Watch this short spot to run a free Global Scout Mission (€350K fee waived) and uncover a high-potential red Prodigy.',
+                descDone: 'Your scout has identified an elite red Prodigy ready to be added to the transfer market.',
+                claimLabel: 'Reveal Free Prodigy',
                 image: ASSETS.stadiumHero,
               } satisfies SponsorVideoConfig)
             : videoModalState?.mode === 'cash'
@@ -5395,7 +5850,7 @@ export default function App() {
               } satisfies SponsorVideoConfig)
             : undefined
         }
-        onClose={() => setVideoModalState(null)}
+        onClose={handleCloseVideoModal}
         onClaimReward={handleClaimVideoReward}
       />
 
@@ -5462,12 +5917,39 @@ export default function App() {
         {checkoutPackId && (
           <PaymentCheckoutModal
             packId={checkoutPackId}
+            isAdmin={Boolean(syncedAccount?.isAdmin)}
             onClose={() => setCheckoutPackId(null)}
             onCompleted={applyVerifiedStorePurchase}
             onCancelled={(providerLabel) =>
               showToast(`${providerLabel} Checkout Cancelled`, 'No payment was charged.')
             }
             onFailed={(message) => showToast('Purchase Verification Failed', message)}
+          />
+        )}
+        {privacyModalOpen && (
+          <PrivacyAccountModal
+            open
+            account={guestMode ? null : syncedAccount}
+            isGuestMode={guestMode}
+            onClose={() => setPrivacyModalOpen(false)}
+            onAccountDeleted={handleAccountDeleted}
+            onClearLocalSaves={handleClearLocalSaves}
+          />
+        )}
+        {tutorialOpen && !activeMatchFixture && (
+          <TutorialOverlay
+            open
+            onNavigateTab={(tab) => setActiveTab(tab)}
+            onClose={(markCompleted) => {
+              setTutorialOpen(false);
+              if (markCompleted) {
+                try {
+                  window.localStorage.setItem('club_legacy_tutorial_done_v1', '1');
+                } catch {
+                  // Ignore storage restrictions
+                }
+              }
+            }}
           />
         )}
       </Suspense>

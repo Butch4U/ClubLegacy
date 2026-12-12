@@ -29,6 +29,7 @@ import { sortLeagueTable } from '../data/clubGenerator';
 import { PlayProductSku } from '../services/playBilling';
 import { CareerState, Club, Fixture, Player, Tactics } from '../types/game';
 import { ClubCrest } from './ClubCrest';
+import { HelpTip } from './HelpTip';
 
 interface OpponentScoutViewProps {
   career: CareerState;
@@ -159,8 +160,12 @@ export const OpponentScoutView: React.FC<OpponentScoutViewProps> = ({
                   : ''}
               </span>
             </div>
-            <h2 className="font-display text-3xl font-bold text-white mt-0.5">
-              Opponent Scout &amp; Tactical Advantage
+            <h2 className="font-display text-3xl font-bold text-white mt-0.5 flex items-center gap-2">
+              <span>Opponent Scout &amp; Tactical Advantage</span>
+              <HelpTip
+                title="Pre-Match Scouting"
+                text="Scouting your next opponent reveals their formation, playing style, and weak lines — and grants a real matchday tactical boost (+3.0% via free video report, or up to +7.0% with Pro Scout Passes). Combine this with the Coach Settings Advisor to counter stronger teams."
+              />
             </h2>
             <p className="text-xs text-slate-400 mt-1">
               Scouting your opponent grants a real tactical matchday edge (+3.0% via Free Video, or up to +7.0% with Pro Scout Intelligence Passes).

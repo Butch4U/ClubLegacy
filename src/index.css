@@ -4,6 +4,7 @@
   --font-display: "Outfit", system-ui, sans-serif;
   --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-special: "Barlow Condensed", "Outfit", system-ui, sans-serif;
 
   --color-electric-blue: #0088ff;
   --color-electric-cyan: #00c2ff;
@@ -31,6 +32,15 @@
     font-family: var(--font-display);
     text-wrap: balance;
   }
+}
+
+.font-special-player {
+  font-family: var(--font-special);
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ff2800;
 }
 
 .tabular-nums {

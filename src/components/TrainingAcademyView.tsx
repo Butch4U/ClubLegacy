@@ -39,6 +39,8 @@ import {
   TrainingPackage,
   TrainingSessionSummary,
 } from '../types/game';
+import { HelpTip } from './HelpTip';
+import { SpecialPlayerTag } from './SpecialPlayerTag';
 
 interface TrainingAcademyViewProps {
   club: Club;
@@ -412,8 +414,12 @@ export const TrainingAcademyView: React.FC<TrainingAcademyViewProps> = ({
             <Clock className="w-3.5 h-3.5" />
             <span>Passive Recovery · +5% / Hour (Full 100% in 20h)</span>
           </div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-none">
-            Squad Fitness & Instant Recovery
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-none flex items-center gap-2">
+            <span>Squad Fitness &amp; Instant Recovery</span>
+            <HelpTip
+              title="Training, Stamina & Readiness"
+              text="Stamina recovers +5% per hour passively (100% in 20 hours) and faster with a higher Medical Wing. Choose lighter or recovery drills when players dip below 65% stamina, and hard drills when rested to build XP and match sharpness."
+            />
           </h2>
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300 font-mono tabular-nums">
             <span>
@@ -1087,7 +1093,13 @@ export const TrainingAcademyView: React.FC<TrainingAcademyViewProps> = ({
             <div className="flex items-center gap-2.5">
               <GraduationCap className="w-5 h-5 text-amber-400" />
               <div>
-                <h3 className="text-base font-semibold text-white">Youth Academy Prospects</h3>
+                <h3 className="text-base font-semibold text-white flex items-center gap-1.5">
+                  <span>Youth Academy Prospects</span>
+                  <HelpTip
+                    title="Youth Academy & Special Traits"
+                    text="Upgrading your Youth Academy accelerates prospect development after each matchday. Once a prospect reaches 100%, promote them directly into your senior squad as a red PRODIGY with their signature trait."
+                  />
+                </h3>
                 <p className="text-xs text-slate-400">
                   Academy Lv.{club.facilities.academyLevel} · Prospects advance after every matchday and can be promoted at 100%.
                 </p>
@@ -1104,14 +1116,12 @@ export const TrainingAcademyView: React.FC<TrainingAcademyViewProps> = ({
                   className="p-4 rounded-lg border border-slate-800 bg-[#0B1117] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-emerald-400 font-semibold">
                         {prospect.position}
                       </span>
                       <span className="text-sm font-semibold text-white">{prospect.name}</span>
-                      <span className="text-xs text-amber-400 flex items-center gap-0.5">
-                        <Sparkles className="w-3 h-3" /> {prospect.trait}
-                      </span>
+                      <SpecialPlayerTag label={prospect.trait} />
                     </div>
                     <div className="text-xs text-slate-400 font-mono tabular-nums">
                       Age {prospect.age} · {prospect.nationality} · OVR {prospect.rating} / POT{' '}

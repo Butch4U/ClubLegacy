@@ -282,6 +282,7 @@
         "highestBidderUid": { "type": "string", "maxLength": 128 },
         "bidCount": { "type": "number" },
         "endsAtMs": { "type": "number" },
+        "extensionCount": { "type": "number", "description": "Count of 10-second anti-sniping soft-close extensions triggered by late bids." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

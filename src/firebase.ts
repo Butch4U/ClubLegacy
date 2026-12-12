@@ -1,10 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  deleteUser,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
   User,
 } from 'firebase/auth';
 import {
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -20,6 +27,36 @@ export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Configure resilient auth persistence (Local -> Session -> In-Memory fallback for strict browsers/iframes)
+export const authPersistenceReady: Promise<void> = (async () => {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      try {
+        await setPersistence(auth, inMemoryPersistence);
+      } catch {
+        // Use Firebase default persistence
+      }
+    }
+  }
+})();
+
+export async function completePendingRedirectSignIn(): Promise<{
+  user: User | null;
+  error: unknown | null;
+}> {
+  try {
+    await authPersistenceReady;
+    const result = await getRedirectResult(auth);
+    return { user: result?.user ?? null, error: null };
+  } catch (err) {
+    return { user: null, error: err };
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -97,6 +134,14 @@ export function makePairId(uidA: string, uidB: string): string {
   return uidA < uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
 }
 
+export const ADMIN_EMAILS = ['laux89@gmail.com', 'devilz4thewin@gmail.com'] as const;
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
 export interface SyncedUserAccount {
   uid: string;
   displayName: string;
@@ -104,6 +149,7 @@ export interface SyncedUserAccount {
   provider: LoginProviderTag;
   email: string;
   isAdmin: boolean;
+  isPendingAdminVerification?: boolean;
   friendRequestPolicy: FriendRequestPolicy;
 }
 
@@ -135,11 +181,26 @@ export async function ensureUserProfiles(
   clubOvr = 74
 ): Promise<SyncedUserAccount> {
   const uid = user.uid;
-  const displayName = (user.displayName || user.email?.split('@')[0] || 'Manager').slice(0, 75);
-  const safeClubName = (clubName || 'Free Agent').slice(0, 75);
-  const email = (user.email || '').slice(0, 190);
+  const rawName = (user.displayName || user.email?.split('@')[0] || 'Manager').trim();
+  const displayName = (rawName || 'Manager').slice(0, 75);
+  const safeClubName = ((clubName || 'Free Agent').trim() || 'Free Agent').slice(0, 75);
+  const safeLanguage = ((language || 'en').trim() || 'en').slice(0, 12);
+  const email = (user.email || '').trim().slice(0, 190);
   const friendCode = deriveFriendCode(uid);
-  const isAdmin = Boolean(user.email === 'devilz4thewin@gmail.com' && user.emailVerified);
+  const matchesAdminEmail = isAdminEmail(user.email);
+  let isAdmin = Boolean(matchesAdminEmail && user.emailVerified);
+  const isPendingAdminVerification = Boolean(matchesAdminEmail && !user.emailVerified);
+
+  if (!isAdmin) {
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', uid));
+      if (adminSnap.exists()) {
+        isAdmin = true;
+      }
+    } catch {
+      // Non-admin or offline; ignore silently
+    }
+  }
 
   const userDocRef = doc(db, 'users', uid);
   const publicDocRef = doc(db, 'publicProfiles', uid);
@@ -148,6 +209,7 @@ export async function ensureUserProfiles(
   let existingPolicy: FriendRequestPolicy = 'everyone';
 
   // Data Minimization: store ONLY essential account sign-in fields on users/{uid}
+  // Never block sign-in if Firestore is temporarily offline or legacy doc differs
   try {
     const snap = await getDoc(userDocRef);
     if (!snap.exists()) {
@@ -156,7 +218,7 @@ export async function ensureUserProfiles(
         email,
         displayName,
         friendCode,
-        language,
+        language: safeLanguage,
         provider,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -168,14 +230,14 @@ export async function ensureUserProfiles(
       }
       await updateDoc(userDocRef, {
         displayName,
-        language,
+        language: safeLanguage,
         email,
         provider,
         updatedAt: serverTimestamp(),
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+    console.warn(`Profile sync notice (users/${uid}):`, err);
   }
 
   try {
@@ -203,7 +265,7 @@ export async function ensureUserProfiles(
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `publicProfiles/${uid}`);
+    console.warn(`Profile sync notice (publicProfiles/${uid}):`, err);
   }
 
   const finalCodeRef = doc(db, 'friendCodes', existingFriendCode);
@@ -223,7 +285,6 @@ export async function ensureUserProfiles(
       });
     }
   } catch (err) {
-    // Ignore friendCode update if doc belongs to another colliding code; fallback safely
     console.warn('Friend code sync notice:', err);
   }
 
@@ -234,6 +295,48 @@ export async function ensureUserProfiles(
     provider,
     email,
     isAdmin,
+    isPendingAdminVerification,
     friendRequestPolicy: existingPolicy,
   };
+}
+
+export async function deleteCurrentUserAccountAndData(
+  account: SyncedUserAccount
+): Promise<{ ok: true } | { ok: false; requiresRecentLogin?: boolean; error: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== account.uid) {
+    return { ok: false, error: 'You must be signed in to delete your account.' };
+  }
+
+  // Delete owner-scoped Firestore profile records (best-effort if a doc does not exist)
+  const deletions: Promise<unknown>[] = [
+    deleteDoc(doc(db, 'users', account.uid)).catch(() => undefined),
+    deleteDoc(doc(db, 'publicProfiles', account.uid)).catch(() => undefined),
+  ];
+  if (account.friendCode) {
+    deletions.push(deleteDoc(doc(db, 'friendCodes', account.friendCode)).catch(() => undefined));
+  }
+  await Promise.all(deletions);
+
+  try {
+    await deleteUser(currentUser);
+    return { ok: true };
+  } catch (err: unknown) {
+    const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/requires-recent-login') {
+      return {
+        ok: false,
+        requiresRecentLogin: true,
+        error:
+          'For security, Firebase requires a fresh sign-in before deleting your login credentials. Your profile data has been removed—please sign out, sign back in, and confirm deletion once more.',
+      };
+    }
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not delete login credentials right now. You may also request deletion via devilz4thewin@gmail.com.',
+    };
+  }
 }

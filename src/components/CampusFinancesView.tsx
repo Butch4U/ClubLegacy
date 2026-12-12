@@ -66,6 +66,7 @@ import {
 } from '../types/game';
 import { validateCleanText } from '../utils/contentFilter';
 import { ClubGroundsMap, VisualGroundZoneKey } from './ClubGroundsMap';
+import { HelpTip } from './HelpTip';
 import { KitPreview } from './KitPreview';
 import { SponsorLogo } from './SponsorLogo';
 
@@ -502,8 +503,13 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
               <Flame className="w-3.5 h-3.5" />
               Home Win Boost +{economics.homeWinBonusPct.toFixed(1)}%
             </span>
-            <span>
+            <span className="inline-flex items-center gap-1">
               Fanbase <strong className="text-[#38BDF8]">{economics.fanCount.toLocaleString()}</strong>
+              <HelpTip
+                title="Tickets, Fans & Home Advantage"
+                text="Lower or fair ticket prices attract fuller home crowds, directly increasing your Home Win-Chance Boost and stadium atmosphere during live matches. Expanding your Stadium, Parking, Merch Store, Food Court, and Museum multiplies both fan growth and matchday revenue."
+                align="right"
+              />
             </span>
           </div>
         </div>
@@ -511,8 +517,12 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-5 space-y-3">
             <div className="flex items-center justify-between">
-              <label htmlFor="ticket-price-slider" className="text-xs font-medium text-slate-300">
-                Match Ticket Price
+              <label htmlFor="ticket-price-slider" className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+                <span>Match Ticket Price</span>
+                <HelpTip
+                  title="Optimal Ticket Pricing"
+                  text="Watch the Fair Value indicator below the slider. Pricing near or below Fair Value keeps stands packed for maximum home advantage; pricing high raises per-seat revenue but lowers attendance."
+                />
               </label>
               <div className="flex items-center gap-2 font-mono text-sm tabular-nums">
                 <span className="text-white font-bold">€{economics.ticketPrice}</span>

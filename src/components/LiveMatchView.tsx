@@ -31,6 +31,7 @@ import {
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
 import { ClubCrest } from './ClubCrest';
+import { HelpTip } from './HelpTip';
 import { KitPreview } from './KitPreview';
 import { SponsorVideoModal } from './SponsorVideoModal';
 
@@ -356,14 +357,23 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             lines.midfieldLine === 'protect_defence');
         const smartPressSetup =
           tactics.pressing === 'high' && userReadiness >= 62 && tactics.tempo === 'fast';
+        const smartHomeAttackSetup =
+          isUserHome &&
+          (tactics.mentality === 'attacking' || tactics.mentality === 'all_out') &&
+          (lines.midfieldLine === 'push_forward' || lines.defenderLine === 'support_midfield') &&
+          userReadiness >= 60;
+        const smartTacticExecutionBonus =
+          (smartCounterSetup && (rawOvrGap >= 0 || !isUserHome) ? 1.5 : 0) +
+          (smartPressSetup ? 1.1 : 0) +
+          (smartHomeAttackSetup ? 1.2 : 0);
 
         const userUnderdogBoost =
           rawOvrGap >= 1.5
             ? Math.min(
-                4.6,
-                rawOvrGap * 0.34 +
-                  (smartCounterSetup ? 2.2 : 0) +
-                  (smartPressSetup ? 1.7 : 0) +
+                5.2,
+                rawOvrGap * 0.36 +
+                  (smartCounterSetup ? 2.4 : 0) +
+                  (smartPressSetup ? 1.8 : 0) +
                   (userReadiness >= 65 ? 0.9 : 0)
               )
             : 0;
@@ -403,6 +413,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           homeAdv +
           readinessBonus +
           userUnderdogBoost +
+          smartTacticExecutionBonus +
           scoutTacticalDelta +
           internalBalance * 1.1 +
           possControlEdge;
@@ -415,6 +426,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           homeAdv +
           readinessBonus +
           scoutTacticalDelta +
+          smartTacticExecutionBonus * 0.9 +
           internalBalance * 1.1 +
           userUnderdogBoost * 0.9;
 
@@ -999,7 +1011,14 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         <aside className="xl:col-span-4 rounded-xl border border-slate-800 bg-[#131B24] p-5 space-y-5">
           <div className="border-b border-slate-800 pb-3 space-y-2">
             <div>
-              <h3 className="font-display text-2xl font-bold text-white">Live Dugout Control</h3>
+              <h3 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                <span>Live Dugout Control</span>
+                <HelpTip
+                  title="Live Match Edge"
+                  text="Being live on the touchline adds +6% possession control. Switch mentality, adjust pressing, or bring on fresh substitutes (up to 5) whenever your starters tire or you want to protect a lead."
+                  align="right"
+                />
+              </h3>
               <p className="text-xs text-slate-400">
                 Change mentality, pressing, or make substitutions on the fly without waiting for full-time.
               </p>

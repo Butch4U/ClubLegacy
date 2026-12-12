@@ -34,7 +34,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email == 'devilz4thewin@gmail.com' && request.auth.token.email_verified == true) ||
+        ((request.auth.token.email == 'laux89@gmail.com' || request.auth.token.email == 'devilz4thewin@gmail.com') && request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -272,7 +272,7 @@ service cloud.firestore {
           'playerId', 'playerName', 'playerNationality', 'playerPosition',
           'playerAge', 'playerRating', 'playerPotential', 'playerWage', 'playerIsWonderkid',
           'estimatedValue', 'askingPrice', 'currentBid', 'minIncrement',
-          'highestBidder', 'highestBidderUid', 'bidCount', 'endsAtMs', 'createdAt', 'updatedAt'
+          'highestBidder', 'highestBidderUid', 'bidCount', 'endsAtMs', 'extensionCount', 'createdAt', 'updatedAt'
         ])
         && data.lotId is string && data.lotId.size() >= 4 && data.lotId.size() <= 128 && isValidId(data.lotId)
         && data.source is string && data.source in ['generated', 'user']
@@ -297,6 +297,7 @@ service cloud.firestore {
         && data.highestBidderUid is string && data.highestBidderUid.size() <= 128
         && data.bidCount is number && data.bidCount >= 0 && data.bidCount <= 10000
         && data.endsAtMs is number && data.endsAtMs >= 1000000000000
+        && (!('extensionCount' in data) || (data.extensionCount is number && data.extensionCount >= 0 && data.extensionCount <= 30))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -347,7 +348,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'email', 'provider', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isOwner(userId) && isValidId(userId);
     }
 
     // === 2. Public Non-PII Manager Profiles ===
@@ -365,7 +366,7 @@ service cloud.firestore {
         && incoming().friendCode == existing().friendCode
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'clubName', 'clubOvr', 'providerTag', 'friendRequestPolicy', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isOwner(userId) && isValidId(userId);
     }
 
     // === 3. Direct Friend Code Lookup Registry (No Blanket List) ===
@@ -383,7 +384,7 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'clubName']);
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidFriendCode(code) && existing().uid == request.auth.uid;
     }
 
     // === 4. Friend Requests & Active Friendships ===
@@ -655,24 +656,39 @@ service cloud.firestore {
         && incoming().estimatedValue == existing().estimatedValue
         && incoming().askingPrice == existing().askingPrice
         && incoming().minIncrement == existing().minIncrement
-        && incoming().endsAtMs == existing().endsAtMs
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (isAdmin()
+            && incoming().endsAtMs == existing().endsAtMs
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (incoming().status == 'open'
             && existing().sellerUid != request.auth.uid
+            && existing().highestBidderUid != request.auth.uid
+            && existing().endsAtMs > request.time.toMillis()
             && incoming().highestBidderUid == request.auth.uid
             && incoming().bidCount == existing().bidCount + 1
             && (
               (existing().bidCount == 0 && incoming().currentBid >= existing().askingPrice) ||
               (existing().bidCount > 0 && incoming().currentBid >= existing().currentBid + existing().minIncrement)
             )
+            && (
+              (incoming().endsAtMs == existing().endsAtMs
+                && (!('extensionCount' in incoming())
+                  || (('extensionCount' in existing()) && incoming().extensionCount == existing().extensionCount)
+                  || (!('extensionCount' in existing()) && incoming().extensionCount == 0))) ||
+              (existing().endsAtMs - request.time.toMillis() <= 12000
+                && incoming().endsAtMs >= existing().endsAtMs
+                && incoming().endsAtMs <= request.time.toMillis() + 12000
+                && (!('extensionCount' in incoming())
+                  || (('extensionCount' in existing()) && incoming().extensionCount == existing().extensionCount + 1)
+                  || (!('extensionCount' in existing()) && incoming().extensionCount == 1)))
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'currentBid', 'highestBidder', 'highestBidderUid', 'bidCount', 'updatedAt'
+              'currentBid', 'highestBidder', 'highestBidderUid', 'bidCount', 'endsAtMs', 'extensionCount', 'updatedAt'
             ])) ||
           (incoming().status == 'closed'
+            && incoming().endsAtMs == existing().endsAtMs
             && (existing().sellerUid == request.auth.uid || existing().highestBidderUid == request.auth.uid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );

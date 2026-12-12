@@ -71,7 +71,7 @@ export const CREST_FONTS: CrestFontSpec[] = [
     weight: 900,
     letterSpacing: '0.12em',
     videoLocked: true,
-    tagline: 'Regal European dynasty crest',
+    tagline: 'Regal European dynasty badge',
   },
   {
     id: 'italic_speed',

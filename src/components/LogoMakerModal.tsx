@@ -129,7 +129,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
 
   const handleMonogramChange = (val: string) => {
     const cleaned = val.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4);
-    const check = validateCleanText(cleaned, 'Logo monogram');
+    const check = validateCleanText(cleaned, 'Badge monogram');
     setMonogramError(check.ok ? null : check.error ?? 'Inappropriate text blocked.');
     setDraft((prev) => ({ ...prev, monogram: cleaned }));
   };
@@ -155,7 +155,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
   const handleSave = () => {
     const mono = (draft.monogram ?? '').trim();
     if (mono) {
-      const check = validateCleanText(mono, 'Logo monogram');
+      const check = validateCleanText(mono, 'Badge monogram');
       if (!check.ok) {
         setMonogramError(check.error ?? 'Prohibited language detected.');
         return;
@@ -176,7 +176,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Club Logo Maker Kit"
+      aria-label="Club Badge Maker"
       className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
     >
       <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl border-2 border-[#0088FF]/60 bg-[#081020] shadow-2xl shadow-[#0088FF]/20 flex flex-col overflow-hidden my-auto">
@@ -188,10 +188,10 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-[11px] font-mono uppercase tracking-wider text-[#38BDF8]">
-                Club Identity Studio · Logo Maker Kit
+                Club Identity Studio · Badge Maker
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-white leading-tight truncate">
-                {clubName} Crest Designer
+                {clubName} Badge Designer
               </h2>
             </div>
           </div>
@@ -208,7 +208,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Logo Maker Kit"
+              aria-label="Close Badge Maker"
               className="p-2 rounded-lg border border-[#1B2D52] text-slate-300 hover:text-white hover:bg-[#1B2D52] transition-colors"
             >
               <X className="w-4 h-4" />
@@ -218,27 +218,16 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: Live Crest Preview + Monogram + Colors */}
+          {/* Left: Live Badge Preview + Monogram + Colors */}
           <div className="lg:col-span-5 space-y-4">
-            <div className="rounded-2xl border border-[#1B2D52] bg-gradient-to-b from-[#0E1B36] to-[#060B16] p-5 flex flex-col items-center gap-4">
-              <div className="relative flex items-center justify-center p-4 rounded-2xl bg-[#081020] border border-[#0088FF]/30 shadow-inner">
-                <ClubCrest crest={draft} size={136} />
+            <div className="rounded-2xl border border-[#1B2D52] bg-gradient-to-b from-[#0E1B36] to-[#060B16] p-6 flex flex-col items-center gap-4">
+              <div className="relative flex items-center justify-center p-5 rounded-2xl bg-[#081020] border border-[#0088FF]/30 shadow-inner">
+                <ClubCrest crest={draft} size={152} />
               </div>
               <div className="text-center">
                 <div className="font-display text-lg font-bold text-white">{clubName}</div>
                 <div className="text-[11px] font-mono text-[#38BDF8]">
                   Shape: {draft.shape} · Pattern: {draft.pattern} · Emblem: {draft.emblem}
-                </div>
-              </div>
-              {/* Mini Light/Dark Kit Badge Preview */}
-              <div className="w-full grid grid-cols-2 gap-2.5 pt-2 border-t border-[#1B2D52]">
-                <div className="rounded-lg bg-[#050912] border border-[#1B2D52] p-2 flex items-center justify-center gap-2">
-                  <ClubCrest crest={draft} size={28} />
-                  <span className="text-[11px] font-mono text-slate-300">Dark Kit</span>
-                </div>
-                <div className="rounded-lg bg-slate-100 border border-slate-300 p-2 flex items-center justify-center gap-2">
-                  <ClubCrest crest={draft} size={28} />
-                  <span className="text-[11px] font-mono text-slate-900 font-bold">Away Kit</span>
                 </div>
               </div>
             </div>
@@ -251,7 +240,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
                   className="text-xs font-bold text-white flex items-center gap-1.5"
                 >
                   <Type className="w-3.5 h-3.5 text-[#38BDF8]" />
-                  <span>Crest Text / Monogram (0–4 chars)</span>
+                  <span>Badge Text / Monogram (0–4 chars)</span>
                 </label>
                 {draft.monogram && (
                   <button
@@ -313,7 +302,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
             {/* Shapes */}
             <div className="rounded-xl border border-[#1B2D52] bg-[#0B1428] p-3.5 space-y-2.5">
               <div className="text-xs font-bold text-white uppercase tracking-wider font-mono text-[#38BDF8]">
-                1. Crest Shape ({CREST_SHAPES.length} Shapes)
+                1. Badge Shape ({CREST_SHAPES.length} Shapes)
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {CREST_SHAPES.map((s) => {
@@ -340,7 +329,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
             {/* Patterns */}
             <div className="rounded-xl border border-[#1B2D52] bg-[#0B1428] p-3.5 space-y-2.5">
               <div className="text-xs font-bold text-white uppercase tracking-wider font-mono text-[#38BDF8]">
-                2. Shield Pattern ({CREST_PATTERNS.length} Styles)
+                2. Badge Pattern ({CREST_PATTERNS.length} Styles)
               </div>
               <div className="flex flex-wrap gap-2">
                 {CREST_PATTERNS.map((p) => {
@@ -438,7 +427,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold uppercase tracking-wider font-mono text-[#FF5733] flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>4. Crest Fonts (4 Free · 4 Unlockable via Video)</span>
+                  <span>4. Badge Fonts (4 Free · 4 Unlockable via Video)</span>
                 </div>
                 <span className="text-[11px] font-mono text-slate-400">
                   Videos left today: <strong className="text-white">{videosRemaining}</strong>
@@ -543,7 +532,7 @@ export const LogoMakerModal: React.FC<LogoMakerModalProps> = ({
               onClick={handleSave}
               className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 disabled:opacity-50 text-white text-xs font-bold shadow-lg transition-all"
             >
-              Save Club Logo
+              Save Club Badge
             </button>
           </div>
         </div>

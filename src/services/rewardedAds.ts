@@ -50,8 +50,8 @@ export function getAdProviderLabel(provider: RewardedAdProvider): string {
 
 /**
  * Attempts to trigger a native Android AdMob or Google H5 Games Ads rewarded placement.
- * Returns { handled: true, completed: boolean, provider } if a real ad network handled the placement,
- * or { handled: false, completed: false, provider: 'sponsor_preview' } so the modal runs the 5s interactive preview.
+ * Includes strict startup & playback watchdogs so an ad placement can never hang or freeze.
+ * Falls back smoothly to { handled: false, provider: 'sponsor_preview' } so the 5s interactive preview runs.
  */
 export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
   handled: boolean;
@@ -69,28 +69,29 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
       'ca-app-pub-3940256099942544/5224354917';
     return new Promise((resolve) => {
       let settled = false;
-      const finish = (completed: boolean) => {
+      let timerId: number | null = null;
+      const finish = (handled: boolean, completed: boolean) => {
         if (settled) return;
         settled = true;
+        if (timerId !== null) window.clearTimeout(timerId);
         delete window.__clubLegacyAdCallback;
-        resolve({ handled: true, completed, provider: 'admob_twa' });
+        resolve({
+          handled,
+          completed,
+          provider: handled ? 'admob_twa' : 'sponsor_preview',
+        });
       };
 
-      window.__clubLegacyAdCallback = (completed: boolean) => finish(Boolean(completed));
+      window.__clubLegacyAdCallback = (completed: boolean) => finish(true, Boolean(completed));
       try {
         window.AndroidAdMob!.showRewardedAd(unitId, '__clubLegacyAdCallback');
       } catch {
-        resolve({ handled: false, completed: false, provider: 'sponsor_preview' });
+        finish(false, false);
+        return;
       }
 
-      // Safety timeout if native bridge never replies
-      window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          delete window.__clubLegacyAdCallback;
-          resolve({ handled: false, completed: false, provider: 'sponsor_preview' });
-        }
-      }, 15_000);
+      // Safety watchdog if native bridge never replies
+      timerId = window.setTimeout(() => finish(false, false), 15_000);
     });
   }
 
@@ -98,9 +99,14 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
   if (typeof window.adBreak === 'function') {
     return new Promise((resolve) => {
       let settled = false;
+      let startupTimerId: number | null = null;
+      let playbackWatchdogId: number | null = null;
+
       const finish = (handled: boolean, completed: boolean) => {
         if (settled) return;
         settled = true;
+        if (startupTimerId !== null) window.clearTimeout(startupTimerId);
+        if (playbackWatchdogId !== null) window.clearTimeout(playbackWatchdogId);
         resolve({
           handled,
           completed,
@@ -113,25 +119,39 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
           type: 'reward',
           name: `club_legacy_${rewardMode}`,
           beforeReward: (showAdFn) => {
-            showAdFn();
+            // Ad is ready and opening — switch from startup timeout to playback watchdog
+            if (startupTimerId !== null) {
+              window.clearTimeout(startupTimerId);
+              startupTimerId = null;
+            }
+            playbackWatchdogId = window.setTimeout(() => finish(false, false), 25_000);
+            try {
+              showAdFn();
+            } catch {
+              finish(false, false);
+            }
           },
           adViewed: () => finish(true, true),
           adDismissed: () => finish(true, false),
           adBreakDone: (info) => {
-            if (
-              info?.breakStatus === 'notReady' ||
-              info?.breakStatus === 'frequencyCapped' ||
-              info?.breakStatus === 'other'
-            ) {
+            const status = info?.breakStatus;
+            if (status === 'viewed') {
+              finish(true, true);
+            } else if (status === 'dismissed') {
+              finish(true, false);
+            } else {
+              // notReady, frequencyCapped, ignored, timeout, error, other -> fallback smoothly
               finish(false, false);
             }
           },
         });
       } catch {
         finish(false, false);
+        return;
       }
 
-      window.setTimeout(() => finish(false, false), 4_000);
+      // If H5 SDK doesn't open an ad within 3.5s, fall back cleanly to 5s Sponsor Preview
+      startupTimerId = window.setTimeout(() => finish(false, false), 3_500);
     });
   }
 
@@ -150,9 +170,12 @@ export async function verifyAndLogAdReward(
   let serverCountToday = 0;
 
   try {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 5_000);
     const res = await fetch('/api/ads/verify-reward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         uid,
         rewardMode: rewardMode.slice(0, 40),
@@ -160,6 +183,7 @@ export async function verifyAndLogAdReward(
         dateKey,
       }),
     });
+    window.clearTimeout(timeoutId);
     const data = await res.json();
     if (res.status === 429) {
       return { allowed: false, serverCountToday: Number(data.countToday || 30) };

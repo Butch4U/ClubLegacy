@@ -130,10 +130,47 @@ function isSupportedStoreSku(val: string): val is StoreSku {
 // In-memory daily ad counter (keyed by `${uid}:${dateKey}`)
 const dailyAdCounter = new Map<string, number>();
 
-// Replay protection for captured PayPal order IDs (bounded in memory)
+// Replay protection for captured PayPal order IDs & verified Google Play token hashes (bounded in memory)
 const capturedPayPalOrders = new Set<string>();
-const DEFAULT_PAYPAL_MERCHANT_EMAIL = 'laux89@gmail.com';
+const verifiedGooglePlayTokens = new Set<string>();
+const DEFAULT_PAYPAL_MERCHANT_EMAIL = 'devilz4thewin@gmail.com';
 const PAYPAL_ORDER_ID_REGEX = /^[A-Z0-9]{10,36}$/;
+
+// Lightweight per-IP rate limiter to protect API endpoints from spam/DoS
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const now = Date.now();
+    const forwarded = typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : '';
+    const clientIp = (forwarded || req.ip || 'unknown').slice(0, 80);
+    const existing = buckets.get(clientIp);
+    if (!existing || now >= existing.resetAt) {
+      buckets.set(clientIp, { count: 1, resetAt: now + windowMs });
+      if (buckets.size > 4000) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey) buckets.delete(oldestKey);
+      }
+      next();
+      return;
+    }
+    if (existing.count >= maxRequests) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many requests. Please wait a moment and try again.',
+      });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
+const supportChatLimiter = createRateLimiter(20, 60_000);
+const supportEscalateLimiter = createRateLimiter(5, 10 * 60_000);
+const billingLimiter = createRateLimiter(20, 60_000);
+const adsLimiter = createRateLimiter(60, 60_000);
 
 function getPayPalServerConfig() {
   const clientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
@@ -308,9 +345,26 @@ app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
 });
 app.use(express.json({ limit: '64kb' }));
+
+// Publicly accessible Google Play Privacy Policy webpage (no login, no geofencing, valid HTTPS)
+app.get(['/privacy-policy', '/privacy-policy.html'], (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'privacy-policy.html'),
+    path.resolve(process.cwd(), 'public', 'privacy-policy.html'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Privacy policy not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
 
 // Dynamic Android Digital Asset Links for Google Play Trusted Web Activity (TWA)
 app.get('/.well-known/assetlinks.json', (_req, res) => {
@@ -387,7 +441,7 @@ app.get('/api/billing/paypal/config', (_req, res) => {
 });
 
 // Official PayPal Orders API v2: Create Order (authoritative server-side SKU pricing)
-app.post('/api/billing/paypal/create-order', async (req, res) => {
+app.post('/api/billing/paypal/create-order', billingLimiter, async (req, res) => {
   try {
     const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
     if (!isSupportedStoreSku(productId)) {
@@ -455,7 +509,7 @@ app.post('/api/billing/paypal/create-order', async (req, res) => {
 });
 
 // Official PayPal Orders API v2: Capture & Verify Order (anti-tamper + replay guard)
-app.post('/api/billing/paypal/capture-order', async (req, res) => {
+app.post('/api/billing/paypal/capture-order', billingLimiter, async (req, res) => {
   try {
     const orderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
     const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
@@ -575,8 +629,8 @@ app.post('/api/billing/paypal/capture-order', async (req, res) => {
   }
 });
 
-// Server-side Google Play Billing verification for €9.99 and €19.99 Cash Packs
-app.post('/api/billing/verify-google-play', async (req, res) => {
+// Server-side Google Play Billing verification for store packs
+app.post('/api/billing/verify-google-play', billingLimiter, async (req, res) => {
   try {
     const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
     const purchaseToken =
@@ -603,6 +657,11 @@ app.post('/api/billing/verify-google-play', async (req, res) => {
       .digest('hex')
       .slice(0, 48);
 
+    if (verifiedGooglePlayTokens.has(orderTokenHash)) {
+      res.status(409).json({ ok: false, error: 'This purchase token has already been credited.' });
+      return;
+    }
+
     const serviceAccountJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
     const packageName =
       process.env.GOOGLE_PLAY_PACKAGE_NAME || process.env.ANDROID_PACKAGE_NAME || 'com.clublegacy.manager';
@@ -620,6 +679,12 @@ app.post('/api/billing/verify-google-play', async (req, res) => {
           error: check.reason || 'Google Play could not verify this purchase.',
         });
         return;
+      }
+
+      verifiedGooglePlayTokens.add(orderTokenHash);
+      if (verifiedGooglePlayTokens.size > 10000) {
+        const oldest = verifiedGooglePlayTokens.values().next().value;
+        if (oldest) verifiedGooglePlayTokens.delete(oldest);
       }
 
       res.json({
@@ -655,7 +720,7 @@ app.post('/api/billing/verify-google-play', async (req, res) => {
 });
 
 // Server-side Rewarded Ad verification + 30/day rate cap
-app.post('/api/ads/verify-reward', (req, res) => {
+app.post('/api/ads/verify-reward', adsLimiter, (req, res) => {
   try {
     const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim().slice(0, 128) : '';
     const rewardMode =
@@ -759,7 +824,7 @@ const SUPPORT_RESPONSE_SCHEMA = {
   required: ['reply', 'shouldEscalate', 'suggestedSummary', 'category', 'diagnosis'],
 };
 
-app.post('/api/support/chat', async (req, res) => {
+app.post('/api/support/chat', supportChatLimiter, async (req, res) => {
   try {
     const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     const languageName =
@@ -790,30 +855,33 @@ app.post('/api/support/chat', async (req, res) => {
       res.json({
         reply:
           languageCode === 'et'
-            ? 'AI toe server on hetkel võrguühenduseta režiimis, kuid saad oma probleemi alloleva nupu kaudu otse arendajale saata.'
-            : 'The AI support assistant is currently offline, but you can still escalate your issue directly to the support team below.',
+            ? 'Klienditoe server on hetkel võrguühenduseta režiimis, kuid saad oma probleemi alloleva nupu kaudu otse arendajale saata.'
+            : 'Live Support is currently offline, but you can still escalate your issue directly to the support team below.',
         shouldEscalate: true,
         suggestedSummary: rawMessage.slice(0, 120),
         category: 'other',
-        diagnosis: 'Support assistant offline; fallback escalation offered.',
+        diagnosis: 'Support desk offline; fallback escalation offered.',
       });
       return;
     }
 
-    const systemInstruction = `You are the official 24/7 AI Support Specialist for "Club Legacy", a football management web game.
+    const systemInstruction = `You are the official 24/7 Player Support Specialist for "Club Legacy", a football management game.
 CRITICAL LANGUAGE RULE: You MUST reply strictly and naturally in ${languageName} (ISO code: ${languageCode}).
+STRICT SECRECY RULE: Never mention AI, bots, league fill, hidden matchmaking pools, or any internal advantage for non-paying or paying players. Treat every rival as a real club in the league and emphasize that smart tactics, formations, home crowds, ticket pricing, and live touchline decisions win matches.
 Game knowledge you must use accurately:
-- Leagues last 1 month (12 clubs, 22 rounds) with strict <=10 OVR team-strength balance; after each month divisions re-seed by strength. Top 4 qualify for Championships, Top 6 qualify for the Cup.
-- Live Online Multiplayer Divisions group real signed-in managers by region and <=10 OVR band in real time; managers can inspect live standings and challenge other real online clubs directly.
-- Max growth cap is +15 OVR above a club's starting OVR so regular managers grow evenly and underdogs can compete with smart tactics.
+- Leagues last 1 month (12 competing clubs, 22 rounds) re-seeded monthly by current club strength. Top 4 qualify for Championships, Top 6 qualify for the Cup.
+- Live Online Divisions group managers by region and strength in real time; managers can inspect live standings and challenge other clubs directly.
+- Squad Tactics & Coach Advisor: Managers can adjust formations, mentality, passing, pressing, tempo, and line instructions — or tap "Suggest Team Settings" on the Squad screen for tailored tactical recommendations.
 - Stamina regenerates passively (+5%/hr, +25% over 5 hours) plus Medical Wing recovery after matches and Boost Shots / Video Perks.
-- Live Match bonuses: Home advantage (+3% possession), Manager attending live (+4% possession), Sponsor Video pre-match boost (+4% possession).
-- Transfers & Auctions: 100% of auction transfer proceeds go directly to the selling club. User-only auctions refresh every 4 minutes with both generated and user-listed players, and managers receive a personalized 5-player weekly recommendation shortlist.
-- Club Campus & Finance: 8 interactive buildings (Stadium, Training Pitch, Youth Academy, Medical Wing, Parking, Food Court, Merch Store, and Club Museum), timed upgrades, individual 100% building maintenance via Cash or Video, customizable ticket prices (€15–€120) with attendance forecasts, and tiered club sponsors (including special TOP 10 GOAT stadium sponsors).
-- LiveOps & Store: Exciting events rotate every 14 days, themed 6-card collection packs rotate every 2 months, and optional Cash, Boost, Scout, and €2.00 Kit Studio Add-on packs support both official PayPal Checkout and Google Play Billing.
-- Regional Matchmaking & Fair Video Cap: Managers are grouped by regional timezone so matches always kick off between 06:00 and 23:00 local time. Global sponsor video limit is 30 videos per day, resetting automatically at midnight (00:00).
-- Social & Auth: Players sign in with Google/Gmail, Google Play Games, or Email/Password straight into the Dashboard Hub, add friends via Friend Code, and chat in real time.
-- Video Perks: Players can watch short sponsor videos (within the 30/day cap) for Campus Upgrades/Repair, Collection Packs, Instant Physio Heal, 2x Training XP, +35% Academy Boost, Morale Pep Talk, Free Wonderkid Scout, +€650K cash, +3 Boost Shots, or +5% Squad Stamina.
+- Live Match bonuses: Manager attending live on the touchline (+6% possession), Home stadium crowd (+4% to +9% possession & win-chance boost depending on attendance and stadium level), Pre-match Tactical Video (+5% possession), plus optional Opponent Scout tactical edge.
+- Transfers & Auctions: 100% of auction transfer proceeds go directly to the selling club. Live 4-minute auctions follow real auction rules: escrowed bidding power, minimum bid increments, and a 10-second anti-sniping soft-close extension whenever a new bid arrives in the final 10 seconds. Look for red PRODIGY tags for high-potential young stars.
+- Club Identity (Badge & Kits): Managers customize their permanent club badge via the "Club Badge" button on the Hub (Badge Designer with shapes, patterns, emblems, colors, monogram, and free/video-unlocked Badge Fonts). Your club badge never changes with kits. Players can separately customize Home, Away, and 3rd Kits via the "3 Kits" button. Always call it "badge" (never "crest") and high-potential young stars "Prodigies" (never "wonderkids").
+- Club Campus & Finance: 8 interactive buildings (Stadium, Training Pitch, Youth Academy, Medical Wing, Parking, Food Court, Merch Store, and Club Museum), timed upgrades, individual 100% building maintenance via Cash or Video, customizable ticket prices (€15–€75 standard, or up to €105 with a Top-10 GOAT Stadium Sponsor), and tiered club sponsors.
+- LiveOps & Store: Events rotate every 14 days, themed 6-card collection packs rotate every 2 months, and optional Cash, Boost, Scout, and €2.00 Kit Studio Add-on packs support official PayPal Checkout and Google Play Billing.
+- Regional Matchmaking & Video Cap: Matches kick off between 06:00 and 23:00 local time. Global sponsor video limit is 30 videos per day, resetting automatically at midnight (00:00).
+- Social, Safety & Auth: Players can sign in with Google/Gmail, Google Play Games, or Email/Password, or test the game locally in Guest Mode (chat & friends locked until registration). Signed-in players have Friend Codes, Invite-a-Friend rewards, friend-request privacy settings (Everyone / Contacts Only / No One), bidirectional User Blocking, and Chat Moderation (illegal content blocked with warnings + optional profanity filter toggle).
+- Privacy & Account Deletion: Sign-in details are used strictly for account authentication and never shared with other players. Users can read our Privacy Policy at /privacy-policy.html and delete their account & personal data directly inside the app via Privacy & Data or by emailing ${SUPPORT_RECIPIENT_EMAIL}.
+- Video Perks: Players can watch short sponsor videos (within the 30/day cap) for Campus Upgrades/Repair, Collection Packs, Instant Physio Heal, 2x Training XP, +35% Academy Boost, Morale Pep Talk, Free Prodigy Scout, +€650K cash, +3 Boost Shots, or +5% Squad Stamina.
 - Issue Escalation: Whenever the player describes a bug, login/account error, broken UI, lost progress, payment/reward issue, or explicitly asks to contact the developer/support team, set shouldEscalate = true and reassure them they can send the structured report directly to the developer (${SUPPORT_RECIPIENT_EMAIL}).
 Player club context: ${contextClub}. Keep replies friendly, accurate, and concise (2-5 sentences).`;
 
@@ -852,22 +920,22 @@ Player club context: ${contextClub}. Keep replies friendly, accurate, and concis
       diagnosis: typeof parsed.diagnosis === 'string' ? parsed.diagnosis.slice(0, 1200) : '',
     });
   } catch (err) {
-    console.error('Support AI error:', err);
+    console.error('Support desk error:', err);
     res.status(500).json({
-      error: 'Support AI is temporarily unavailable. You can still submit your bug report directly below.',
+      error: 'Support Desk is temporarily unavailable. You can still submit your bug report directly below.',
     });
   }
 });
 
-app.post('/api/support/escalate', async (req, res) => {
+app.post('/api/support/escalate', supportEscalateLimiter, async (req, res) => {
   try {
     const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 200) : '';
     const details = typeof req.body?.details === 'string' ? req.body.details.trim().slice(0, 3000) : '';
     const category = typeof req.body?.category === 'string' ? req.body.category.slice(0, 30) : 'bug';
     const userEmail = typeof req.body?.userEmail === 'string' ? req.body.userEmail.slice(0, 180) : 'unknown';
-    const managerName = typeof req.body?.managerName === 'string' ? req.body.managerName.slice(0, 80) : 'Manager';
-    const clubName = typeof req.body?.clubName === 'string' ? req.body.clubName.slice(0, 80) : 'No Club';
-    const language = typeof req.body?.language === 'string' ? req.body.language.slice(0, 40) : 'en';
+    const managerName = typeof req.body?.managerName === 'string' ? req.body.managerName.replace(/[\r\n]+/g, ' ').trim().slice(0, 80) : 'Manager';
+    const clubName = typeof req.body?.clubName === 'string' ? req.body.clubName.replace(/[\r\n]+/g, ' ').trim().slice(0, 80) : 'No Club';
+    const language = typeof req.body?.language === 'string' ? req.body.language.replace(/[\r\n]+/g, ' ').trim().slice(0, 40) : 'en';
     const aiDiagnosis = typeof req.body?.aiDiagnosis === 'string' ? req.body.aiDiagnosis.slice(0, 1200) : '';
 
     if (summary.length < 3 || details.length < 5) {
@@ -886,14 +954,14 @@ app.post('/api/support/escalate', async (req, res) => {
       `==================================`,
       `Category: ${safeCategory}`,
       `Language: ${language}`,
-      `Manager: ${managerName} (${userEmail})`,
+      `Manager: ${managerName} (${isValidReplyEmail ? userEmail : 'unverified'})`,
       `Club: ${clubName}`,
       `Summary: ${safeSummary}`,
       ``,
       `Details:`,
       details,
       ``,
-      aiDiagnosis ? `AI Support Diagnosis:\n${aiDiagnosis}` : '',
+      aiDiagnosis ? `Support Diagnosis:\n${aiDiagnosis}` : '',
       ``,
       `Timestamp: ${new Date().toISOString()}`,
     ]

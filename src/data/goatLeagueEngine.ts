@@ -143,7 +143,7 @@ export const ONLINE_LEAGUES: OnlineLeagueDefinition[] = [
     name: 'Ligue Royale',
     countryLabel: 'France',
     badgeCode: 'FRA',
-    tagline: 'Explosive wonderkids & Parisian flair',
+    tagline: 'Explosive prodigies & Parisian flair',
     accentHex: '#0088FF',
     clubSeeds: [
       { name: 'Paris Étoile', short: 'PRS', primary: '#1D4ED8', secondary: '#FF2800', manager: 'L. Fontaine' },
@@ -384,7 +384,7 @@ export const GOAT_TOP10_REWARDS: GoatRewardTier[] = [
     boostShots: 25,
     campusUpgradeDiscountPct: 30,
     rareEmblem: 'goat_phoenix',
-    rareEmblemName: 'Solar Phoenix Crest',
+    rareEmblemName: 'Solar Phoenix Badge',
   },
   {
     rank: 2,
@@ -393,7 +393,7 @@ export const GOAT_TOP10_REWARDS: GoatRewardTier[] = [
     boostShots: 16,
     campusUpgradeDiscountPct: 20,
     rareEmblem: 'goat_dragon',
-    rareEmblemName: 'Imperial Dragon Crest',
+    rareEmblemName: 'Imperial Dragon Badge',
   },
   {
     rank: 3,
@@ -402,7 +402,7 @@ export const GOAT_TOP10_REWARDS: GoatRewardTier[] = [
     boostShots: 10,
     campusUpgradeDiscountPct: 15,
     rareEmblem: 'goat_obsidian_crown',
-    rareEmblemName: 'Obsidian Crown Crest',
+    rareEmblemName: 'Obsidian Crown Badge',
   },
   { rank: 4, label: '4th Place', cashReward: 8_000_000, boostShots: 0, campusUpgradeDiscountPct: 0 },
   { rank: 5, label: '5th Place', cashReward: 6_500_000, boostShots: 0, campusUpgradeDiscountPct: 0 },

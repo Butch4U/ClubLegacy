@@ -57,7 +57,7 @@ export const SPECIALTIES: {
   {
     id: 'youth_guru',
     title: 'Youth Developer',
-    perk: '+30% Wonderkid XP',
+    perk: '+30% Prodigy XP',
     detail: 'Accelerates academy progression and U21 dynamic player growth.',
   },
   {

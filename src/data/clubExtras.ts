@@ -702,7 +702,7 @@ export const PLAYABLE_COUNTRIES: PlayableCountry[] = [
     name: 'Estonia',
     code: 'EST',
     leagueName: 'Baltic Meistriliiga',
-    tagline: 'Fast-rising Nordic-Baltic division packed with hungry wonderkids.',
+    tagline: 'Fast-rising Nordic-Baltic division packed with hungry prodigies.',
     defaultFanbaseSuggestions: ['Baltic Thunder', 'Põhja Leegion', 'Välk Ultras', 'Sinimustvalge Sein'],
     clubs: [
       {
@@ -719,7 +719,7 @@ export const PLAYABLE_COUNTRIES: PlayableCountry[] = [
         budget: 18_000_000,
         avgRating: 76,
         crest: { shape: 'diamond', pattern: 'stripes', emblem: 'star', primaryColor: '#2563EB', secondaryColor: '#0F172A' },
-        description: 'Ambitious capital powerhouse investing heavily in young wonderkids and modern analytics.',
+        description: 'Ambitious capital powerhouse investing heavily in young prodigies and modern analytics.',
       },
       {
         id: 'kalev_harbor',
@@ -921,7 +921,7 @@ export const PLAYABLE_COUNTRIES: PlayableCountry[] = [
         budget: 15_500_000,
         avgRating: 75,
         crest: { shape: 'classic', pattern: 'halves', emblem: 'eagle', primaryColor: '#DC2626', secondaryColor: '#0F172A' },
-        description: 'Sun-drenched Mediterranean contender famous for high-resale wonderkids.',
+        description: 'Sun-drenched Mediterranean contender famous for high-resale prodigies.',
       },
       {
         id: 'rc_atlantique',
@@ -1097,7 +1097,7 @@ export const CLUB_AMBITIONS: ClubAmbitionDefinition[] = [
   {
     id: 'youth_dynasty',
     title: 'Youth Dynasty',
-    subtitle: 'Invest in academy pipelines and accelerate U21 wonderkid development.',
+    subtitle: 'Invest in academy pipelines and accelerate U21 prodigy development.',
     rewardCash: 1_500_000,
     rewardBoostShots: 5,
     rewardLoyalty: 6,
@@ -1332,7 +1332,7 @@ export const SPONSOR_OFFERS: SponsorOffer[] = [
     id: 'titan_quantum',
     name: 'Titan Quantum',
     monogram: 'TQ',
-    sector: 'AI & Supercomputing',
+    sector: 'Cloud & Supercomputing',
     tierLabel: 'Continental Elite',
     minClubOvr: 78,
     minTopPosition: 4,

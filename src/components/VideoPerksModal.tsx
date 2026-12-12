@@ -97,8 +97,8 @@ export const VideoPerksModal: React.FC<VideoPerksModalProps> = ({
     },
     {
       key: 'free_scout',
-      title: 'Free Wonderkid Scout Mission',
-      effect: 'Instantly discovers a high-potential wonderkid on the market (€350K fee waived!).',
+      title: 'Free Prodigy Scout Mission',
+      effect: 'Instantly discovers a high-potential red Prodigy on the market (€350K fee waived!).',
       remainingLabel: `${status.freeScoutLeft}/2 today`,
       available: status.freeScoutLeft > 0,
       accent: 'text-violet-400 border-violet-500/30',

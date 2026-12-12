@@ -1,15 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
-import { Gamepad2, Gift, Globe, Lock, Mail, Play, ShieldCheck, Trophy, UserPlus } from 'lucide-react';
+import { Gamepad2, Gift, Globe, Lock, Mail, Play, ShieldCheck, UserPlus } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { ASSETS } from '../data/assets';
-import { auth, googleProvider, LoginProviderTag } from '../firebase';
+import {
+  auth,
+  authPersistenceReady,
+  completePendingRedirectSignIn,
+  googleProvider,
+  LoginProviderTag,
+} from '../firebase';
 import { validateCleanText } from '../utils/contentFilter';
+import { GameLogo } from './GameLogo';
 import { MusicControlWidget } from './MusicControlWidget';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
@@ -31,14 +40,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [managerName, setManagerName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const mapAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code ?? '';
     if (code === 'auth/operation-not-allowed') {
       return 'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method → Email/Password). You can sign in right now with Google / Gmail or Google Play Games!';
     }
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Invalid email or password. Please double-check your credentials or create an account.';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return 'Invalid email or password. Please double-check your credentials, reset your password, or create a new account.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Please enter a valid email address.';
     }
     if (code === 'auth/email-already-in-use') {
       return 'This email already has an account. Switch to Email Sign In.';
@@ -47,20 +64,96 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return 'Password must be at least 6 characters long.';
     }
     if (code === 'auth/popup-closed-by-user') {
-      return 'Sign-in popup was closed before completing.';
+      return 'Sign-in window was closed before completing. Please try again.';
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return 'Another sign-in window was already open. Please click Sign In again.';
     }
     if (code === 'auth/popup-blocked') {
-      return 'Popup was blocked by the browser. Please allow popups and try again.';
+      return 'Popup was blocked by your browser. Please allow popups for this site, open the app directly in a browser tab, or use Email Sign In below.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'This domain is not yet listed in Firebase Authorized Domains. Please open the app from the authorized URL or use Guest Mode.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network connection error while contacting authentication servers. Please check your internet connection and retry.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many sign-in attempts. Please wait a minute and try again.';
+    }
+    if (code === 'auth/user-disabled') {
+      return 'This account has been disabled. Contact support if you believe this is an error.';
     }
     return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
   };
 
+  // Surface any error returned from a Google redirect sign-in attempt
+  useEffect(() => {
+    let active = true;
+    void completePendingRedirectSignIn().then(({ error: redirectErr }) => {
+      if (active && redirectErr) {
+        setError(mapAuthError(redirectErr));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Safety guard: never allow a hung popup promise to leave buttons stuck on "..."
+  useEffect(() => {
+    if (!busy) return;
+    const timeoutId = window.setTimeout(() => {
+      setBusy(null);
+      setError(
+        'Sign-in timed out without completing. Please allow popups or try signing in with Email / Password.'
+      );
+    }, 30_000);
+    return () => window.clearTimeout(timeoutId);
+  }, [busy]);
+
   const handleGoogleLogin = async (tag: 'google' | 'google_play') => {
     setError(null);
+    setInfoMsg(null);
     setBusy(tag);
     try {
       onProviderSelected(tag);
+      await authPersistenceReady;
       await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (
+        !inIframe &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr) {
+          setError(mapAuthError(redirErr));
+        }
+      } else {
+        setError(mapAuthError(err));
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setError(null);
+    setInfoMsg(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Enter your email address above first, then click "Forgot password?".');
+      return;
+    }
+    setBusy('reset');
+    try {
+      await sendPasswordResetEmail(auth, trimmedEmail);
+      setInfoMsg(`Password reset email sent to ${trimmedEmail}. Check your inbox or spam folder.`);
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -71,8 +164,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || password.length < 6) {
+    if (!trimmedEmail || !trimmedEmail.includes('@') || password.length < 6) {
       setError('Enter a valid email and a password of at least 6 characters.');
       return;
     }
@@ -80,6 +174,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setBusy('email');
     try {
       onProviderSelected('email');
+      await authPersistenceReady;
       if (mode === 'register') {
         const cleanName = managerName.trim() || trimmedEmail.split('@')[0];
         const nameCheck = validateCleanText(cleanName, 'Manager name');
@@ -90,6 +185,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
         await updateProfile(cred.user, { displayName: cleanName.slice(0, 60) });
+        await cred.user.reload().catch(() => {});
       } else {
         await signInWithEmailAndPassword(auth, trimmedEmail, password);
       }
@@ -105,9 +201,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       {/* Top Language & Brand Strip */}
       <header className="h-12 px-4 sm:px-6 border-b border-[#1B2D52] bg-[#091224]/95 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-[#FF2800]/20 border border-[#FF2800]/50 flex items-center justify-center">
-            <Trophy className="w-4 h-4 text-[#FF5733]" />
-          </div>
+          <GameLogo size={34} className="rounded-lg shadow-sm ring-1 ring-white/10" />
           <span className="font-display text-xl font-bold tracking-wide text-white">CLUB LEGACY</span>
         </div>
 
@@ -147,10 +241,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           <div className="relative z-10 flex items-center gap-2 text-xs font-mono text-[#38BDF8]">
             <ShieldCheck className="w-4 h-4 text-[#FF5733]" />
-            <span>30 LANGUAGES · LIVE FRIENDS CHAT · AI SUPPORT</span>
+            <span>30 LANGUAGES · LIVE FRIENDS CHAT · 24/7 SUPPORT</span>
           </div>
 
-          <div className="relative z-10 space-y-3 max-w-md">
+          <div className="relative z-10 space-y-4 max-w-md">
+            <div className="flex items-center gap-3.5">
+              <GameLogo size={76} className="rounded-2xl shadow-lg ring-1 ring-white/15" />
+              <div>
+                <div className="font-display text-2xl font-bold tracking-wider text-white leading-none">
+                  CLUB LEGACY
+                </div>
+                <div className="text-xs font-mono text-[#38BDF8] mt-1">
+                  FOOTBALL MANAGER
+                </div>
+              </div>
+            </div>
             <h1 className="font-display text-5xl font-bold text-white leading-[0.95] tracking-tight">
               BUILD YOUR CLUB LEGACY.
             </h1>
@@ -158,15 +263,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="grid grid-cols-3 gap-2.5 pt-2">
               <div className="rounded-lg border border-[#0088FF]/40 bg-[#091224]/90 p-2.5">
                 <div className="font-display text-xl font-bold text-[#38BDF8]">1-MONTH</div>
-                <div className="text-[11px] text-slate-400">Balanced ≤10 OVR Leagues</div>
+                <div className="text-[11px] text-slate-400">Balanced Competitive Leagues</div>
               </div>
               <div className="rounded-lg border border-[#FF2800]/45 bg-[#091224]/90 p-2.5">
                 <div className="font-display text-xl font-bold text-[#FF5733]">REAL-TIME</div>
-                <div className="text-[11px] text-slate-400">Friend List & Live Chat</div>
+                <div className="text-[11px] text-slate-400">Friend List &amp; Live Chat</div>
               </div>
               <div className="rounded-lg border border-[#0088FF]/40 bg-[#091224]/90 p-2.5">
                 <div className="font-display text-xl font-bold text-white">30 LANGS</div>
-                <div className="text-[11px] text-slate-400">24/7 AI Support Desk</div>
+                <div className="text-[11px] text-slate-400">24/7 Live Support Desk</div>
               </div>
             </div>
           </div>
@@ -175,11 +280,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         {/* Right Sign-In & Registration Card */}
         <div className="lg:col-span-6 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
           <div className="w-full max-w-md rounded-xl border border-[#1B2D52] bg-[#0D1629] p-5 sm:p-6 shadow-2xl space-y-4">
-            <div>
-              <h2 className="font-display text-3xl font-bold text-white leading-tight">
-                {t.signInTitle}
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">{t.signInSubtitle}</p>
+            <div className="flex items-center gap-3.5">
+              <GameLogo size={56} className="rounded-xl shadow-md ring-1 ring-white/10" />
+              <div className="min-w-0">
+                <h2 className="font-display text-3xl font-bold text-white leading-tight">
+                  {t.signInTitle}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">{t.signInSubtitle}</p>
+              </div>
             </div>
 
             {/* One-Tap OAuth Providers: Google/Gmail & Google Play Games */}
@@ -208,7 +316,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
                   />
                 </svg>
-                <span>{busy === 'google' ? '...' : t.googleGmailBtn}</span>
+                <span>{busy === 'google' ? 'Signing in...' : t.googleGmailBtn}</span>
               </button>
 
               <button
@@ -218,7 +326,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className="w-full py-2.5 px-4 rounded-lg bg-[#0088FF] hover:bg-[#1A9BFF] text-white disabled:opacity-60 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors"
               >
                 <Gamepad2 className="w-4 h-4 shrink-0" />
-                <span>{busy === 'google_play' ? '...' : t.googlePlayBtn}</span>
+                <span>{busy === 'google_play' ? 'Signing in...' : t.googlePlayBtn}</span>
               </button>
             </div>
 
@@ -235,6 +343,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 onClick={() => {
                   setMode('login');
                   setError(null);
+                  setInfoMsg(null);
                 }}
                 className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
                   mode === 'login' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
@@ -247,6 +356,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 onClick={() => {
                   setMode('register');
                   setError(null);
+                  setInfoMsg(null);
                 }}
                 className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
                   mode === 'register' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
@@ -285,6 +395,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <input
                     type="email"
                     required
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="manager@clublegacy.com"
@@ -294,15 +405,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  {t.passwordLabel}
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-medium text-slate-300">
+                    {t.passwordLabel}
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void handlePasswordReset()}
+                      className="text-[11px] text-[#38BDF8] hover:underline disabled:opacity-50"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <Lock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     required
                     minLength={6}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
@@ -312,8 +436,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {error && (
-                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 leading-relaxed">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 leading-relaxed"
+                >
                   {error}
+                </div>
+              )}
+
+              {infoMsg && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 leading-relaxed"
+                >
+                  {infoMsg}
                 </div>
               )}
 
@@ -323,7 +459,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className="w-full py-2.5 px-4 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white disabled:opacity-50 font-bold text-xs sm:text-sm transition-colors"
               >
                 {busy === 'email'
-                  ? '...'
+                  ? 'Please wait...'
                   : mode === 'register'
                   ? t.createAccountAction
                   : t.signInAction}
@@ -347,7 +483,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <span>
                 <strong className="text-emerald-300">Privacy Guarantee:</strong> Your sign-in details are
                 protected and used <strong>solely to create and secure your account</strong>. We never
-                store unnecessary personal data.
+                store unnecessary personal data.{' '}
+                <a
+                  href="/privacy-policy.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-emerald-300 hover:text-white font-semibold whitespace-nowrap"
+                >
+                  Read Privacy Policy
+                </a>
               </span>
             </div>
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Award, Ban, Crown, Gift, Globe, Handshake, Lock, RefreshCw, Swords, Trophy, Users, Wifi } from 'lucide-react';
-import { getClubAverageRating, sortLeagueTable } from '../data/clubGenerator';
+import { getClubAverageRating, getClubManagerName, sortLeagueTable } from '../data/clubGenerator';
 import {
   GoatDailyOpponent,
   GoatRewardTier,
@@ -9,7 +9,6 @@ import {
   getDefaultOnlineLeagueKey,
   getOnlineLeagueDef,
   getSkillBracket,
-  isStandardFairPool,
 } from '../data/goatLeagueEngine';
 import { getRegionalZone } from '../data/liveOpsCatalog';
 import {
@@ -20,6 +19,7 @@ import {
 import { AchievementCategory, CareerState, OnlineLeagueKey } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 import { GoatLeaguePanel } from './GoatLeaguePanel';
+import { HelpTip } from './HelpTip';
 
 export type CompetitionsSubTab = 'table' | 'online' | 'goat' | 'scorers' | 'achievements';
 
@@ -78,7 +78,6 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
 
   const activeOnlineLeagueKey: OnlineLeagueKey = getDefaultOnlineLeagueKey(career.countryId);
   const activeOnlineLeague = getOnlineLeagueDef(activeOnlineLeagueKey);
-  const isStandardPool = isStandardFairPool(career);
   const userSkillRating = useMemo(
     () => computeManagerSkillRating(career, userClub),
     [career, userClub]
@@ -122,15 +121,6 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
   );
   const table = useMemo(() => sortLeagueTable(career.clubs), [career.clubs]);
   const activeZone = getRegionalZone(career.regionId);
-  const divisionOvrRange = useMemo(() => {
-    const ovrs = career.clubs.map((c) => getClubAverageRating(c));
-    return {
-      min: Math.min(...ovrs),
-      max: Math.max(...ovrs),
-      peers: career.clubs.filter((c) => !c.isUserClub && c.isHumanPeer).length,
-      aiFill: career.clubs.filter((c) => !c.isUserClub && !c.isHumanPeer).length,
-    };
-  }, [career.clubs]);
 
   const topScorers = useMemo(() => {
     const rows: {
@@ -163,7 +153,6 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
   }, [career.clubs]);
 
   const unlockedCount = career.achievements.filter((a) => Boolean(a.unlockedAt)).length;
-  const realManagersCount = fullOnlineStandings.filter((e) => !e.isGeneratedRival).length;
 
   return (
     <div className="space-y-6">
@@ -176,8 +165,7 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
           <p className="text-xs text-slate-400">
             {career.monthLabel ?? `Season ${career.season}`} · Round {career.currentRound}/{career.totalRounds ?? 22} ·{' '}
             {career.countryName ? `${career.countryName} · ` : ''}
-            {career.leagueName ?? 'Continental Premier Division'} · OVR Band {divisionOvrRange.min}–{divisionOvrRange.max} (≤10 Gap) ·{' '}
-            {activeZone.serverCode}
+            {career.leagueName ?? 'Continental Premier Division'} · {activeZone.serverCode}
           </p>
         </div>
 
@@ -286,9 +274,13 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
                 Manager Nation:{' '}
                 <strong className="text-white">{career.manager.nationality}</strong>
               </span>
-              <span>
-                Pool: <strong className="text-white">{isStandardPool ? 'Fair-Play Standard' : 'Pro'}</strong> · Skill:{' '}
-                <strong className="text-[#38BDF8]">{skillBracket.label}</strong>
+              <span className="inline-flex items-center gap-1">
+                Skill Tier: <strong className="text-[#38BDF8]">{skillBracket.label}</strong>
+                <HelpTip
+                  title="Online Divisions"
+                  text="Each monthly division groups 12 clubs matched by region and club strength. Challenge rivals directly, climb the standings, and finish Top 4 to qualify for Continental Championships."
+                  align="right"
+                />
               </span>
             </div>
           </section>
@@ -302,24 +294,24 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
                 </span>
                 <span className="px-2 py-0.5 rounded bg-[#FF2800]/20 border border-[#FF2800]/50 text-[#FF7A63] font-mono text-[10px] font-bold">
                   {onlineDivisionMeta
-                    ? `OVR ${onlineDivisionMeta.ovrMin}–${onlineDivisionMeta.ovrMax} (≤10 Band)`
-                    : 'Skill-Matched ≤10 OVR Band'}
+                    ? `Division ${onlineDivisionMeta.ovrMin}–${onlineDivisionMeta.ovrMax} OVR`
+                    : 'Live Division · 12 Clubs'}
                 </span>
                 <span className="text-[11px] font-mono text-[#38BDF8]">
                   {onlineSyncStatus === 'synced'
-                    ? '● Live Synced'
+                    ? 'Live Synced'
                     : onlineSyncStatus === 'syncing'
                     ? 'Syncing...'
                     : onlineSyncStatus === 'guest'
-                    ? 'Instant Online Rivals Ready (Sign in for live peers)'
-                    : 'Online Rivals Ready'}
+                    ? 'Division Active (Sign in to sync)'
+                    : 'Division Active'}
                 </span>
               </div>
               <h3 className="font-display text-2xl font-bold text-white">
-                {activeOnlineLeague.name} — {isStandardPool ? 'Fair-Play Standard Division' : 'Pro Division'}
+                {activeOnlineLeague.name} — {skillBracket.label} Division
               </h3>
               <p className="text-xs text-slate-300">
-                {activeOnlineLeague.tagline}. Join anytime — even mid-season — and face a complete 12-team field matched to your manager skill within ≤10 OVR.
+                {activeOnlineLeague.tagline}. Join anytime — even mid-season — and compete against a complete 12-club division.
               </p>
             </div>
 
@@ -343,7 +335,7 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
                   {activeOnlineLeague.name} Standings ({fullOnlineStandings.length}/12 Active Clubs)
                 </span>
                 <span className="text-[11px] font-mono text-[#38BDF8]">
-                  {realManagersCount} Live Peer{realManagersCount === 1 ? '' : 's'} · {12 - realManagersCount} Skill-Matched Rivals
+                  {fullOnlineStandings.length} Active Managers · Live Division
                 </span>
               </div>
 
@@ -392,7 +384,7 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
                                   {entry.clubName} {isMe ? '(You)' : ''}
                                 </div>
                                 <div className="text-[10px] font-mono text-slate-400 truncate">
-                                  Mgr. {entry.managerName} · {entry.isGeneratedRival ? 'League Rival' : 'Live Manager'}
+                                  Mgr. {entry.managerName}
                                 </div>
                               </div>
                             </div>
@@ -553,9 +545,7 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
                             <div className="text-[11px] text-slate-500 font-mono">
                               {c.isUserClub
                                 ? `You · ${career.manager.name}`
-                                : c.isHumanPeer
-                                ? `Manager · ${c.peerManagerName ?? 'Peer'}`
-                                : 'AI League Fill'}
+                                : `Manager · ${getClubManagerName(c)}`}
                             </div>
                           </div>
                         </div>

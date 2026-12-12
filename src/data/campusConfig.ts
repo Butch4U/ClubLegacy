@@ -4,6 +4,11 @@ export const RETIRE_AGE = 32;
 export const TRANSFER_SELLER_SHARE = 1.0; // Seller receives 100% of the transfer auction sale
 export const AUCTION_CYCLE_SECONDS = 240; // Transfer auction resets every 4 minutes with fresh players
 export const AUCTION_CYCLE_MS = AUCTION_CYCLE_SECONDS * 1000;
+export const AUCTION_EXTENSION_WINDOW_SECONDS = 10; // Anti-sniping soft-close window (last 10 seconds)
+export const AUCTION_EXTENSION_WINDOW_MS = AUCTION_EXTENSION_WINDOW_SECONDS * 1000;
+export const AUCTION_EXTENSION_RESET_SECONDS = 10; // New bid in last 10s resets countdown to 00:10
+export const AUCTION_EXTENSION_RESET_MS = AUCTION_EXTENSION_RESET_SECONDS * 1000;
+export const AUCTION_MAX_EXTENSIONS = 30; // Safety cap on consecutive soft-close extensions
 export const MAX_FACILITY_LEVEL = 10;
 
 export interface FacilityBlueprint {
@@ -65,13 +70,13 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Youth Facility',
     mapLabel: 'YOUTH FACILITY',
     description:
-      'Develops high-potential homegrown wonderkids for your first team or live auction profits.',
+      'Develops high-potential homegrown prodigies for your first team or live auction profits.',
     baseUpgradeCost: 1_900_000,
     maintenanceCostBase: 270_000,
     mapX: 46,
     mapY: 22,
     financialValueAtLevel: (lvl) =>
-      `Base POT ${74 + lvl * 2}+ · ~€${(1.5 + lvl * 1.15).toFixed(1)}M wonderkid valuation`,
+      `Base POT ${74 + lvl * 2}+ · ~€${(1.5 + lvl * 1.15).toFixed(1)}M prodigy valuation`,
     perkAtLevel: (lvl) => `+${lvl * 2} base Academy rating & faster youth graduation`,
   },
   {

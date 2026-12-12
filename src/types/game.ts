@@ -452,6 +452,9 @@ export interface TransferTarget {
   endsAtMs?: number;
   endsAtRoundTick: number; // seconds left in 4-minute auction cycle
   minIncrement: number;
+  bidCount?: number;
+  extensionCount?: number;
+  lastBidAtMs?: number;
   userHasBid: boolean;
 }
 

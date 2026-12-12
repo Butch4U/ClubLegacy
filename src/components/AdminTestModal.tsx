@@ -1,16 +1,21 @@
 import React from 'react';
 import {
   Activity,
+  Award,
   Banknote,
+  Building2,
   Clock,
+  Crown,
   FastForward,
   Flame,
   GraduationCap,
   HeartPulse,
+  PlayCircle,
   RotateCcw,
   Shield,
   Sparkles,
   TrendingUp,
+  UserPlus,
   Wrench,
   X,
   Zap,
@@ -28,7 +33,13 @@ export type AdminTestAction =
   | 'skip_to_finale'
   | 'toggle_double_xp'
   | 'finish_campus_builds'
-  | 'wear_campus_test';
+  | 'wear_campus_test'
+  | 'unlock_all_premium'
+  | 'max_campus_all'
+  | 'test_ad_modal'
+  | 'simulate_referral_progress'
+  | 'grant_collection_card'
+  | 'test_auction_final_10s';
 
 interface AdminTestModalProps {
   open: boolean;
@@ -60,6 +71,48 @@ export const AdminTestModal: React.FC<AdminTestModalProps> = ({
     accent: string;
     icon: React.FC<{ className?: string }>;
   }[] = [
+    {
+      id: 'unlock_all_premium',
+      title: 'Unlock All Premium Kits, Fonts & Scout Pass',
+      desc: 'Unlocks all 4 Kit Add-ons, all Badge Fonts, all Rare GOAT Emblems & Full Season Scout Pass.',
+      accent: 'border-amber-400/60 text-amber-300',
+      icon: Crown,
+    },
+    {
+      id: 'max_campus_all',
+      title: 'Max All 8 Campus Buildings (Lv.10 · 100%)',
+      desc: 'Upgrades Stadium, Training, Academy, Medical, Parking, Food, Merch & Museum to Lv.10.',
+      accent: 'border-emerald-400/55 text-emerald-300',
+      icon: Building2,
+    },
+    {
+      id: 'test_ad_modal',
+      title: 'Test Rewarded Video Ad Player',
+      desc: 'Opens the sponsor video ad player immediately to verify countdown & reward claiming.',
+      accent: 'border-sky-400/60 text-sky-300',
+      icon: PlayCircle,
+    },
+    {
+      id: 'test_auction_final_10s',
+      title: 'Test 10s Auction Soft-Close (Set Lot to 00:09)',
+      desc: 'Sets the top open transfer auction to 9 seconds left so you can bid and test the +10s extension.',
+      accent: 'border-rose-400/60 text-rose-300',
+      icon: Clock,
+    },
+    {
+      id: 'simulate_referral_progress',
+      title: 'Simulate Invited Friend Milestone (+1)',
+      desc: 'Adds +1 referred friend (3 wins, campus Lv.15+, OVR 82+) to test Invite Rewards & Achievements.',
+      accent: 'border-fuchsia-400/55 text-fuchsia-300',
+      icon: UserPlus,
+    },
+    {
+      id: 'grant_collection_card',
+      title: 'Grant Collection Card & +25 Fan Loyalty',
+      desc: 'Awards a Bi-Monthly Collection Card toward the Grand Album Jackpot & boosts fanbase.',
+      accent: 'border-yellow-400/55 text-yellow-300',
+      icon: Award,
+    },
     {
       id: 'finish_campus_builds',
       title: 'Finish All Campus Timers Now',
@@ -192,7 +245,7 @@ export const AdminTestModal: React.FC<AdminTestModalProps> = ({
               <Activity className="w-7 h-7 text-[#38BDF8] mx-auto" />
               <div className="text-sm font-semibold text-white">Start or resume a career first</div>
               <p className="text-xs text-slate-400">
-                Once inside a club career, all 12 Admin test tools (campus timers, maintenance wear, cash, stamina, round skip) activate immediately.
+                Once inside a club career, all 17 Admin test tools (premium unlocks, campus Lv.10, ads, referrals, cash, stamina, round skip) activate immediately.
               </p>
             </div>
           ) : (

@@ -22,6 +22,7 @@ import { formatMoney } from '../data/assets';
 
 interface PaymentCheckoutModalProps {
   packId: PlayProductSku | null;
+  isAdmin?: boolean;
   onClose: () => void;
   onCompleted: (packId: PlayProductSku, result: BillingCheckoutResult) => void;
   onCancelled: (providerLabel: string) => void;
@@ -30,6 +31,7 @@ interface PaymentCheckoutModalProps {
 
 export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
   packId,
+  isAdmin = false,
   onClose,
   onCompleted,
   onCancelled,
@@ -256,6 +258,46 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
               </span>
             </button>
           </div>
+
+          {/* Admin Free Test Checkout (Verified Admin Accounts Only) */}
+          {isAdmin && (
+            <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-300" />
+                  <span className="text-sm font-bold text-amber-100">Admin Test Checkout</span>
+                </div>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-400/20 text-amber-200">
+                  €0.00 ADMIN
+                </span>
+              </div>
+              <p className="text-[11px] text-amber-100/85">
+                Instantly grant this item to test store rewards, passes, and kit add-ons without real payment.
+              </p>
+              <button
+                type="button"
+                disabled={googlePlayBusy}
+                onClick={() => {
+                  onCompleted(pack.id, {
+                    ok: true,
+                    provider: 'sandbox_preview',
+                    verified: true,
+                    productId: pack.id,
+                    cashGranted: pack.cashAmount,
+                    boostShotsGranted: pack.boostShots,
+                    priceEur: pack.priceEur,
+                    orderTokenHash: `admin_test_${Date.now().toString(36)}`,
+                    message: `Admin test grant applied for ${pack.title}.`,
+                  });
+                  onClose();
+                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Grant Free for Admin Testing (€0)</span>
+              </button>
+            </div>
+          )}
 
           {/* Security Footer */}
           <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400 pt-1">

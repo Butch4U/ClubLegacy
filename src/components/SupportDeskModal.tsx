@@ -134,7 +134,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
       const replyText =
         typeof data.reply === 'string'
           ? data.reply
-          : data.error || 'Support AI could not respond right now.';
+          : data.error || 'Support Desk could not respond right now.';
 
       setMessages((prev) => [...prev, { role: 'assistant', text: replyText }]);
 
@@ -275,7 +275,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close AI Support"
+              aria-label="Close Support Desk"
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
             >
               <X className="w-4 h-4" />
@@ -293,7 +293,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
             }`}
           >
             <Bot className="w-3.5 h-3.5" />
-            <span>AI Assistant ({language.nativeName})</span>
+            <span>Live Support ({language.nativeName})</span>
           </button>
           <button
             type="button"
@@ -329,7 +329,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
                     {language.flag} {t.supportTitle} — {language.nativeName}
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Ask anything about Club Legacy in any of our 30 supported languages. If you encounter a bug or account problem, AI will help diagnose it and share a report directly to{' '}
+                    Ask anything about Club Legacy in any of our 30 supported languages. If you encounter a bug or account problem, our Support Desk will help diagnose it and share a report directly to{' '}
                     <strong className="text-emerald-400">{DEVELOPER_EMAIL}</strong>.
                   </p>
                 </div>
@@ -354,7 +354,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
 
               {thinking && (
                 <div className="text-xs font-mono text-emerald-400 animate-pulse">
-                  AI Support is analyzing in {language.nativeName}...
+                  Support Desk is replying in {language.nativeName}...
                 </div>
               )}
 
@@ -467,7 +467,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
 
               {aiDiagnosis && (
                 <div className="rounded-lg border border-slate-800 bg-[#131B24] p-2.5 text-[11px] text-slate-400">
-                  <strong className="text-emerald-400">AI Triage Note:</strong> {aiDiagnosis}
+                  <strong className="text-emerald-400">Support Summary:</strong> {aiDiagnosis}
                 </div>
               )}
 
@@ -537,7 +537,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">{tk.details}</p>
                   {tk.aiDiagnosis && (
-                    <p className="text-[11px] text-emerald-400/90">AI: {tk.aiDiagnosis}</p>
+                    <p className="text-[11px] text-emerald-400/90">Support: {tk.aiDiagnosis}</p>
                   )}
 
                   {account.isAdmin && tk.status !== 'resolved' && (
@@ -565,6 +565,18 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
             )}
           </div>
         )}
+
+        <div className="px-5 py-2.5 border-t border-slate-800 bg-[#0B1117]/90 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span>Developer Contact: devilz4thewin@gmail.com</span>
+          <a
+            href="/privacy-policy.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-emerald-400 hover:text-emerald-300 underline font-semibold"
+          >
+            Privacy Policy
+          </a>
+        </div>
       </div>
     </div>
   );

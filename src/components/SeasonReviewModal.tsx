@@ -197,7 +197,7 @@ export const SeasonReviewModal: React.FC<SeasonReviewModalProps> = ({
         <div className="px-5 py-3.5 border-t border-[#1B2D52] bg-[#0B1428] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <span className="text-xs text-slate-400">
             {seasonFinished
-              ? `Next month's division re-seeds strictly within ≤10 OVR spread; players aged ${RETIRE_AGE} retire cleanly.`
+              ? `Next month's division re-seeds by current club strength; players aged ${RETIRE_AGE} retire cleanly.`
               : `Finish all ${career.totalRounds ?? 22} rounds of the 1-month league to unlock monthly division re-seeding.`}
           </span>
 

@@ -55,6 +55,7 @@ import {
 } from '../data/liveOpsCatalog';
 import { ActiveTab, CareerState, Fixture, InboxMessage } from '../types/game';
 import { ClubCrest } from './ClubCrest';
+import { HelpTip } from './HelpTip';
 import { LiveOpsTab } from './LiveOpsShopModal';
 import { ManagerAvatar } from './ManagerAvatar';
 
@@ -231,8 +232,12 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
       {/* SM27-Inspired Tasks & Live Ticker Ribbon */}
       <section className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-            Tasks
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1 inline-flex items-center gap-1">
+            <span>Tasks</span>
+            <HelpTip
+              title="Matchday Prep Checklist"
+              text="Complete Training, check Opponent Scout reports, adjust Tactics, and watch Stadium Ticket Pricing before kicking off live on the touchline (+6% possession edge)."
+            />
           </span>
 
           <button
@@ -351,7 +356,7 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
               <span className="w-6 h-6 rounded-full bg-[#0088FF]/15 border border-[#0088FF]/40 flex items-center justify-center text-[#38BDF8]">
                 <Palette className="w-3.5 h-3.5" />
               </span>
-              <span>Logo Kit</span>
+              <span>Club Badge</span>
             </button>
           )}
 
@@ -438,7 +443,7 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
                       : `Finished #${userPos} with ${userClub.points} Points`}
                   </h2>
                   <p className="text-xs text-slate-300">
-                    Re-seed into next month&apos;s balanced division (≤10 OVR spread). Players reaching age 32 will retire cleanly on season rollover.
+                    Re-seed into next month&apos;s competitive division. Players reaching age 32 will retire cleanly on season rollover.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 relative z-10">

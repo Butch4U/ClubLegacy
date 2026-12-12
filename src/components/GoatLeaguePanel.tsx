@@ -31,6 +31,7 @@ import { formatMidnightResetCountdown } from '../data/liveOpsCatalog';
 import { OnlineDivisionEntry } from '../services/onlineLeague';
 import { CareerState, Club, CrestEmblem } from '../types/game';
 import { ClubCrest } from './ClubCrest';
+import { HelpTip } from './HelpTip';
 import { KitPreview } from './KitPreview';
 
 interface GoatLeaguePanelProps {
@@ -124,16 +125,19 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
                 Group #{goatState.groupNumber} · {GOAT_GROUP_SIZE} Teams
               </span>
               <span className="px-2 py-0.5 rounded bg-[#0B1325] border border-[#1B2D52] text-slate-200 font-mono text-[10px] font-bold">
-                {goatState.pool === 'standard' ? 'Fair-Play Standard Pool' : 'Pro Pool'} · {skillBracket.label}
+                {skillBracket.label} Tier
               </span>
+              <HelpTip
+                title="Monthly GOAT League"
+                text="Play up to 6 GOAT matches per day inside your 100-team monthly group. Scoring goals climbs the standings — finishing Top 10 unlocks cash rewards, rare badges, and an elite Stadium Sponsor allowing up to €105 VIP tickets."
+              />
             </div>
 
             <h3 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
-              6 Daily Opponents · Top 10 Win Cash, Special Stadium Sponsor &amp; Rare Crests
+              6 Daily Opponents · Top 10 Win Cash, Special Stadium Sponsor &amp; Rare Badges
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Every month you enter a fresh {GOAT_GROUP_SIZE}-team GOAT group matched by manager skill within a strict{' '}
-              <strong className="text-white">≤10 OVR</strong> window. Equal opportunities for every club — Top 10 goalscorers unlock an exclusive <strong className="text-amber-300">GOAT Stadium Sponsor</strong> in Campus &amp; Finance (higher VIP ticket pricing up to €105).
+              Every month you enter a fresh {GOAT_GROUP_SIZE}-team GOAT group matched by manager skill. Top 10 goalscorers unlock an exclusive <strong className="text-amber-300">GOAT Stadium Sponsor</strong> in Campus &amp; Finance (higher VIP ticket pricing up to €105).
             </p>
           </div>
 
@@ -173,7 +177,7 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
           <div className="flex items-center gap-2">
             <Flame className="w-4 h-4 text-[#FF2800]" />
             <h4 className="text-sm font-bold text-white uppercase tracking-wider">
-              Today&apos;s 6 GOAT Opponents (Skill-Matched · ≤10 OVR Spread)
+              Today&apos;s 6 GOAT Opponents
             </h4>
           </div>
           <span className="text-xs font-mono text-[#38BDF8]">

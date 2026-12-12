@@ -23,6 +23,7 @@ export default defineConfig(() => {
           'screenshot-wide.jpg',
           'screenshot-narrow.jpg',
           'offline.html',
+          'privacy-policy.html',
         ],
         manifest: {
           id: '/',
@@ -109,7 +110,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/__\//, /^\/privacy-policy/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [

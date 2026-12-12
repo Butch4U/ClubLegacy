@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, PlayCircle, Radio, X } from 'lucide-react';
 import { ASSETS } from '../data/assets';
 import {
@@ -50,63 +50,103 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [activeProvider, setActiveProvider] = useState<RewardedAdProvider>('sponsor_preview');
   const [nativeDismissed, setNativeDismissed] = useState(false);
+  const [claiming, setClaiming] = useState(false);
   const copy = config ?? DEFAULT_CONFIG;
+
+  // Keep latest callbacks in refs so parent 1s ticks NEVER tear down or restart the ad timer
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onClaimRef = useRef(onClaimReward);
+  onClaimRef.current = onClaimReward;
 
   useEffect(() => {
     if (!open) {
       setElapsedMs(0);
       setNativeDismissed(false);
+      setClaiming(false);
       return;
     }
 
     let cancelled = false;
     let intervalId: number | null = null;
+    let fallbackStarted = false;
+    let fallbackStartWallMs = 0;
     const totalMs = VIDEO_DURATION_SEC * 1000;
     const initialProvider = detectActiveAdProvider();
     setActiveProvider(initialProvider);
+    setElapsedMs(0);
     setNativeDismissed(false);
+    setClaiming(false);
+
+    const stopTimer = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const tickFallback = () => {
+      if (cancelled || !fallbackStarted) return;
+      const diff = Math.min(totalMs, Math.max(0, Date.now() - fallbackStartWallMs));
+      setElapsedMs(diff);
+      if (diff >= totalMs) {
+        stopTimer();
+      }
+    };
 
     const startFallbackTimer = () => {
-      const start = performance.now();
-      intervalId = window.setInterval(() => {
-        const diff = Math.min(totalMs, performance.now() - start);
-        setElapsedMs(diff);
-        if (diff >= totalMs && intervalId !== null) {
-          window.clearInterval(intervalId);
-          intervalId = null;
-        }
-      }, 50);
+      if (cancelled || fallbackStarted) return;
+      fallbackStarted = true;
+      fallbackStartWallMs = Date.now();
+      setActiveProvider('sponsor_preview');
+      tickFallback();
+      intervalId = window.setInterval(tickFallback, 100);
+    };
+
+    // Catch up immediately if browser throttled timers while tab was backgrounded
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tickFallback();
+      }
     };
 
     if (initialProvider !== 'sponsor_preview') {
-      void tryShowNativeRewardedAd(rewardMode).then((result) => {
-        if (cancelled) return;
-        setActiveProvider(result.provider);
-        if (result.handled) {
-          if (result.completed) {
-            setElapsedMs(totalMs);
+      void tryShowNativeRewardedAd(rewardMode)
+        .then((result) => {
+          if (cancelled) return;
+          setActiveProvider(result.provider);
+          if (result.handled) {
+            if (result.completed) {
+              setElapsedMs(totalMs);
+            } else {
+              setNativeDismissed(true);
+            }
           } else {
-            setNativeDismissed(true);
+            startFallbackTimer();
           }
-        } else {
-          startFallbackTimer();
-        }
-      });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            startFallbackTimer();
+          }
+        });
     } else {
       startFallbackTimer();
     }
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKey);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
-      if (intervalId !== null) window.clearInterval(intervalId);
+      stopTimer();
       window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [open, rewardMode, onClose]);
+  }, [open, rewardMode]);
 
   if (!open) return null;
 
@@ -114,6 +154,12 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
   const progressPct = Math.min(100, (elapsedMs / totalMs) * 100);
   const secondsLeft = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
   const finished = elapsedMs >= totalMs && !nativeDismissed;
+
+  const handleClaimClick = () => {
+    if (!finished || claiming) return;
+    setClaiming(true);
+    onClaimRef.current(activeProvider);
+  };
 
   return (
     <div
@@ -198,7 +244,7 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
               {/* Video Progress Bar */}
               <div className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-[#0088FF] to-[#FF2800] transition-[width] duration-75"
+                  className="h-full bg-gradient-to-r from-[#0088FF] to-[#FF2800] transition-[width] duration-100"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -225,11 +271,17 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={!finished}
-              onClick={() => onClaimReward(activeProvider)}
+              disabled={!finished || claiming}
+              onClick={handleClaimClick}
               className="px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-[#0088FF] to-[#FF2800] text-white hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all whitespace-nowrap"
             >
-              {finished ? copy.claimLabel : nativeDismissed ? 'Unavailable' : `Wait ${secondsLeft}s...`}
+              {finished
+                ? claiming
+                  ? 'Claiming...'
+                  : copy.claimLabel
+                : nativeDismissed
+                ? 'Unavailable'
+                : `Wait ${secondsLeft}s...`}
             </button>
           </div>
         </div>
