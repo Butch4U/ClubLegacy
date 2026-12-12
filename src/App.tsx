@@ -3704,12 +3704,30 @@ export default function App() {
           : (c.purchasedStoreCount ?? 0) + 1,
         ...(nextKitAddons ? { unlockedKitAddons: nextKitAddons } : {}),
         ...(isScoutPack
-          ? {
-              scoutPassTier: pack.scoutTierGranted,
-              scoutPassMatchesLeft:
-                (c.scoutPassMatchesLeft ?? 0) + (pack.scoutMatchesGranted ?? 5),
-              scoutPassSeason: c.season,
-            }
+          ? (() => {
+              const tierRank: Record<string, number> = {
+                none: 0,
+                pack_499: 1,
+                pack_999: 2,
+                pack_1499: 3,
+              };
+              const sameSeasonActive =
+                (!c.scoutPassSeason || c.scoutPassSeason === c.season) &&
+                (c.scoutPassMatchesLeft ?? 0) > 0;
+              const currentTier = sameSeasonActive ? c.scoutPassTier ?? 'none' : 'none';
+              const newTier = pack.scoutTierGranted ?? 'pack_499';
+              const bestTier =
+                (tierRank[newTier] ?? 0) >= (tierRank[currentTier] ?? 0)
+                  ? newTier
+                  : currentTier;
+              return {
+                scoutPassTier: bestTier as 'pack_499' | 'pack_999' | 'pack_1499',
+                scoutPassMatchesLeft:
+                  (sameSeasonActive ? c.scoutPassMatchesLeft ?? 0 : 0) +
+                  (pack.scoutMatchesGranted ?? 5),
+                scoutPassSeason: c.season,
+              };
+            })()
           : {}),
         clubs: c.clubs.map((cl) =>
           cl.id === c.userClubId
@@ -3773,6 +3791,14 @@ export default function App() {
   const handleBuyStorePack = (packId: PlayProductSku) => {
     const pack = ALL_STORE_PACKS.find((p) => p.id === packId);
     if (!pack) return;
+    if (
+      pack.category === 'kit' &&
+      pack.kitAddonId &&
+      career?.unlockedKitAddons?.includes(pack.kitAddonId)
+    ) {
+      showToast('Already Unlocked', `${pack.title} is already permanently unlocked in Kit Studio.`);
+      return;
+    }
     setCheckoutPackId(packId);
   };
 

@@ -62,6 +62,17 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
     };
   }, [packId]);
 
+  useEffect(() => {
+    if (!packId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !googlePlayBusy) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [packId, googlePlayBusy, onClose]);
+
   if (!packId || !pack) return null;
 
   const handleGooglePlayCheckout = async () => {
@@ -94,6 +105,11 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-checkout-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !googlePlayBusy) {
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
     >
       <div className="w-full max-w-lg rounded-2xl border border-[#0088FF]/50 bg-[#0A1224] shadow-2xl shadow-[#0088FF]/20 overflow-hidden my-auto">
@@ -222,7 +238,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
             )}
           </div>
 
-          {/* Option 2: Google Play Billing */}
+          {/* Option 2: Google Play Billing (Android App Only) */}
           <div className="rounded-xl border border-[#1B2D52] bg-[#0D1629] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -230,33 +246,41 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
                 <span className="text-sm font-bold text-white">Google Play Billing</span>
               </div>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                {playBillingReady ? 'ANDROID APP' : 'PREVIEW SANDBOX'}
+                {playBillingReady && paypalConfig?.googlePlayBillingLive
+                  ? 'ANDROID LIVE'
+                  : 'ANDROID APP'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">
-              {playBillingReady
-                ? 'Complete your purchase through your Google Play account with server-side receipt verification.'
-                : 'On Android Google Play releases this uses native Google Play Billing. In web preview, this runs a sandbox test verification.'}
-            </p>
-            <button
-              type="button"
-              disabled={googlePlayBusy}
-              onClick={handleGooglePlayCheckout}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FF2800] to-[#FF5733] hover:brightness-110 disabled:opacity-60 text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 transition-all"
-            >
-              {googlePlayBusy ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Smartphone className="w-4 h-4" />
-              )}
-              <span>
-                {googlePlayBusy
-                  ? 'Verifying Purchase...'
-                  : playBillingReady
-                  ? `Pay ${pack.priceEur} with Google Play`
-                  : `Test Sandbox Checkout (${pack.priceEur})`}
-              </span>
-            </button>
+            {playBillingReady && paypalConfig?.googlePlayBillingLive ? (
+              <>
+                <p className="text-[11px] text-slate-400">
+                  Complete your purchase through your Google Play account with server-side receipt verification.
+                </p>
+                <button
+                  type="button"
+                  disabled={googlePlayBusy}
+                  onClick={handleGooglePlayCheckout}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FF2800] to-[#FF5733] hover:brightness-110 disabled:opacity-60 text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 transition-all"
+                >
+                  {googlePlayBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Smartphone className="w-4 h-4" />
+                  )}
+                  <span>
+                    {googlePlayBusy
+                      ? 'Verifying Purchase...'
+                      : `Pay ${pack.priceEur} with Google Play`}
+                  </span>
+                </button>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                {playBillingReady
+                  ? 'Google Play receipt verification is being finalized. Please use PayPal or Debit/Credit Card above.'
+                  : 'Google Play Billing is available inside the installed Android Google Play app. On web, please use PayPal or Debit/Credit Card above.'}
+              </p>
+            )}
           </div>
 
           {/* Admin Free Test Checkout (Verified Admin Accounts Only) */}

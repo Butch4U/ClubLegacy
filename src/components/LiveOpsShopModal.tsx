@@ -576,7 +576,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                         >
                           <Shirt className="w-3.5 h-3.5" />
                           <span>
-                            {owned ? 'Unlocked in Kit Studio' : `Unlock ${displayPrice} · PayPal`}
+                            {owned ? 'Unlocked in Kit Studio' : `Unlock ${displayPrice} · PayPal / Play`}
                           </span>
                         </button>
                       </div>

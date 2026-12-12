@@ -498,7 +498,7 @@ export const STORE_CASH_PACKS: StoreCashPack[] = [
       '+€65,000,000 Club Treasury Cash',
       '+35 Dugout Boost Shots',
       '3x Bi-Monthly Collection Card Pulls',
-      'Instant 100% Maintenance across all 7 Buildings',
+      'Instant 100% Maintenance across all 8 Buildings',
     ],
   },
 ];
@@ -553,7 +553,7 @@ export const STORE_BOOST_PACKS: StoreCashPack[] = [
       '+90 Dugout Boost Shots',
       '+€10,000,000 Bonus Club Cash',
       '2x Bi-Monthly Collection Card Pulls',
-      'Instant 100% Maintenance across all 7 Buildings',
+      'Instant 100% Maintenance across all 8 Buildings',
     ],
   },
 ];

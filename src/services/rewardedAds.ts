@@ -17,12 +17,46 @@ interface H5AdBreakOptions {
   adBreakDone?: (placementInfo: { breakStatus?: string }) => void;
 }
 
+export const GOOGLE_PUBLISHER_ID = 'pub-6347791058416680';
+export const GOOGLE_ADSENSE_CLIENT_ID =
+  (import.meta.env.VITE_GOOGLE_ADSENSE_CLIENT as string | undefined) ||
+  'ca-pub-6347791058416680';
+
+interface H5AdConfigOptions {
+  preloadAdBreaks?: 'on' | 'auto';
+  sound?: 'on' | 'off';
+  onReady?: () => void;
+}
+
 declare global {
   interface Window {
     AndroidAdMob?: AndroidAdMobBridge;
     adBreak?: (opts: H5AdBreakOptions) => void;
+    adConfig?: (opts: H5AdConfigOptions) => void;
+    adsbygoogle?: unknown[] & { loaded?: boolean };
     __clubLegacyAdCallback?: (completed: boolean) => void;
   }
+}
+
+let h5PreloadInitialized = false;
+
+export function initRewardedAds(): void {
+  if (typeof window === 'undefined' || h5PreloadInitialized) return;
+  h5PreloadInitialized = true;
+  if (typeof window.adConfig === 'function') {
+    try {
+      window.adConfig({
+        preloadAdBreaks: 'on',
+        sound: 'on',
+      });
+    } catch {
+      // Safe no-op if ad script is unavailable
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  initRewardedAds();
 }
 
 export function detectActiveAdProvider(): RewardedAdProvider {
@@ -150,8 +184,9 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
         return;
       }
 
-      // If H5 SDK doesn't open an ad within 3.5s, fall back cleanly to 5s Sponsor Preview
-      startupTimerId = window.setTimeout(() => finish(false, false), 3_500);
+      // If H5 SDK doesn't open an ad promptly (or is offline/blocked), fall back cleanly to 5s Sponsor Preview
+      const sdkLoaded = Boolean(window.adsbygoogle?.loaded);
+      startupTimerId = window.setTimeout(() => finish(false, false), sdkLoaded ? 3_500 : 1_200);
     });
   }
 

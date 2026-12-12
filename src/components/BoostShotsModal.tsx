@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Loader2, PlaySquare, ShoppingBag, X, Zap } from 'lucide-react';
+import { PlaySquare, ShoppingBag, X, Zap } from 'lucide-react';
 import { formatMoney } from '../data/assets';
 import {
   BOOST_SHOT_ACTIONS,
@@ -79,8 +79,6 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>(
     initialPlayerId || club.startingIds[0] || club.squad[0]?.id || ''
   );
-  const [confirmPaidSku, setConfirmPaidSku] = useState<PlayProductSku | null>(null);
-  const [buyingPaidSku, setBuyingPaidSku] = useState<PlayProductSku | null>(null);
 
   React.useEffect(() => {
     if (open) {
@@ -468,7 +466,7 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-mono font-bold uppercase tracking-wider text-[#FF5733] flex items-center gap-1.5">
                       <Zap className="w-3.5 h-3.5" />
-                      <span>Premium Google Play Boost Packs (€4.99 · €9.99 · €19.99)</span>
+                      <span>Premium Store Boost Packs (€4.99 · €9.99 · €19.99)</span>
                     </div>
                     <span className="text-[11px] text-slate-400">Instant Boost Shots + Bonus Cash</span>
                   </div>
@@ -476,7 +474,6 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                     {STORE_BOOST_PACKS.map((pack) => {
                       const isTop = pack.id === 'boost_pack_1999';
-                      const isBusy = buyingPaidSku === pack.id;
                       return (
                         <div
                           key={pack.id}
@@ -507,62 +504,20 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
 
                           <button
                             type="button"
-                            disabled={buyingPaidSku !== null}
-                            onClick={() => setConfirmPaidSku(pack.id)}
-                            className={`w-full py-2.5 rounded-lg text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-60 transition-all ${
+                            onClick={() => void onBuyPaidBoostPack(pack.id)}
+                            className={`w-full py-2.5 rounded-lg text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-all ${
                               isTop
                                 ? 'bg-gradient-to-r from-[#FF2800] to-[#FF5733] hover:brightness-110'
                                 : 'bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110'
                             }`}
                           >
-                            {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
-                            <span>{isBusy ? 'Verifying...' : `Buy ${pack.priceEur}`}</span>
+                            <Zap className="w-3.5 h-3.5" />
+                            <span>Buy {pack.priceEur} · PayPal / Play</span>
                           </button>
                         </div>
                       );
                     })}
                   </div>
-
-                  {confirmPaidSku && (() => {
-                    const pack = STORE_BOOST_PACKS.find((p) => p.id === confirmPaidSku);
-                    if (!pack) return null;
-                    return (
-                      <div className="rounded-xl border border-[#FF2800]/65 bg-[#121C35] p-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-xs text-slate-200">
-                          Confirm <strong className="text-white">{pack.title} ({pack.priceEur})</strong> for{' '}
-                          <strong className="text-[#FF7A63]">+{pack.boostShots} Boost Shots</strong> &amp;{' '}
-                          <strong className="text-[#38BDF8]">+{formatMoney(pack.cashAmount)}</strong>?
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={buyingPaidSku !== null}
-                            onClick={() => setConfirmPaidSku(null)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:bg-slate-800"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={buyingPaidSku !== null}
-                            onClick={async () => {
-                              setBuyingPaidSku(pack.id);
-                              try {
-                                await onBuyPaidBoostPack(pack.id);
-                              } finally {
-                                setBuyingPaidSku(null);
-                                setConfirmPaidSku(null);
-                              }
-                            }}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center gap-1.5"
-                          >
-                            {buyingPaidSku === pack.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                            <span>Confirm {pack.priceEur}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
                 </div>
               )}
             </div>

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Crosshair,
   Eye,
-  Loader2,
   Lock,
   PlaySquare,
   ShieldAlert,
@@ -75,8 +74,6 @@ export const OpponentScoutView: React.FC<OpponentScoutViewProps> = ({
   }, [nextLeagueFixture, userClub.id, rivals]);
 
   const [selectedClubId, setSelectedClubId] = useState<string>(nextOpponentId || rivals[0]?.id || '');
-  const [confirmScoutSku, setConfirmScoutSku] = useState<PlayProductSku | null>(null);
-  const [buyingScoutSku, setBuyingScoutSku] = useState<PlayProductSku | null>(null);
 
   const opponent = useMemo(
     () => rivals.find((c) => c.id === selectedClubId) ?? rivals.find((c) => c.id === nextOpponentId) ?? rivals[0],
@@ -96,9 +93,6 @@ export const OpponentScoutView: React.FC<OpponentScoutViewProps> = ({
   const isNextOpponent = opponent.id === nextOpponentId;
   const scoutEdge = getScoutAdvantageForMatch(career, opponent.id);
   const isDeepUnlocked = scoutEdge.isDeepUnlocked;
-  const confirmPack = confirmScoutSku
-    ? STORE_SCOUT_PACKS.find((p) => p.id === confirmScoutSku) ?? null
-    : null;
 
   const userRatings = getClubLineRatings(userClub);
   const oppRatings = getClubLineRatings(opponent);
@@ -259,69 +253,24 @@ export const OpponentScoutView: React.FC<OpponentScoutViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={buyingScoutSku !== null}
-                      onClick={() => setConfirmScoutSku(pack.id)}
-                      className={`w-full py-2 rounded-lg text-[11px] font-bold text-white flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 ${
+                      onClick={() => void onBuyScoutPack(pack.id)}
+                      className={`w-full py-2 rounded-lg text-[11px] font-bold text-white flex items-center justify-center gap-1.5 transition-all ${
                         isBest
                           ? 'bg-gradient-to-r from-[#FF2800] to-[#FF5733] hover:brightness-110'
                           : 'bg-gradient-to-r from-[#0088FF] to-[#38BDF8] hover:brightness-110'
                       }`}
                     >
-                      {buyingScoutSku === pack.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Zap className="w-3.5 h-3.5" />
-                      )}
+                      <Zap className="w-3.5 h-3.5" />
                       <span>
-                        {isActiveTier ? `Extend · ${pack.priceEur}` : `Unlock · ${pack.priceEur}`}
+                        {isActiveTier
+                          ? `Extend · ${pack.priceEur} · PayPal / Play`
+                          : `Unlock · ${pack.priceEur} · PayPal / Play`}
                       </span>
                     </button>
                   </div>
                 );
               })}
             </div>
-
-            {confirmPack && (
-              <div className="rounded-xl border-2 border-[#FF2800]/70 bg-[#121C35] p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5 text-xs">
-                  <div className="font-bold text-white">
-                    Confirm {confirmPack.title} ({confirmPack.priceEur})
-                  </div>
-                  <div className="text-slate-300">
-                    Activates +{confirmPack.scoutEdgePct?.toFixed(1)}% tactical scout advantage for{' '}
-                    {confirmPack.scoutMatchesGranted} matches + {confirmPack.boostShots} Boost Shots.
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={buyingScoutSku !== null}
-                    onClick={() => setConfirmScoutSku(null)}
-                    className="px-3 py-1.5 rounded-lg border border-[#1B2D52] text-xs font-semibold text-slate-300 hover:bg-[#1B2D52]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={buyingScoutSku !== null}
-                    onClick={async () => {
-                      const sku = confirmPack.id;
-                      setBuyingScoutSku(sku);
-                      try {
-                        await onBuyScoutPack(sku);
-                      } finally {
-                        setBuyingScoutSku(null);
-                        setConfirmScoutSku(null);
-                      }
-                    }}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center gap-1.5"
-                  >
-                    {buyingScoutSku === confirmPack.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Confirm Purchase</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </section>

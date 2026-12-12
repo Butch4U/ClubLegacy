@@ -133,8 +133,7 @@ const dailyAdCounter = new Map<string, number>();
 // Replay protection for captured PayPal order IDs & verified Google Play token hashes (bounded in memory)
 const capturedPayPalOrders = new Set<string>();
 const verifiedGooglePlayTokens = new Set<string>();
-const DEFAULT_PAYPAL_MERCHANT_EMAIL = 'devilz4thewin@gmail.com';
-const PAYPAL_ORDER_ID_REGEX = /^[A-Z0-9]{10,36}$/;
+const PAYPAL_ORDER_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
 
 // Lightweight per-IP rate limiter to protect API endpoints from spam/DoS
 function createRateLimiter(maxRequests: number, windowMs: number) {
@@ -180,9 +179,7 @@ function getPayPalServerConfig() {
   const env: 'sandbox' | 'live' = rawEnv === 'sandbox' ? 'sandbox' : 'live';
   const apiBase =
     env === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
-  const merchantEmail =
-    (process.env.PAYPAL_MERCHANT_EMAIL || DEFAULT_PAYPAL_MERCHANT_EMAIL).trim() ||
-    DEFAULT_PAYPAL_MERCHANT_EMAIL;
+  const merchantEmail = (process.env.PAYPAL_MERCHANT_EMAIL || '').trim();
   const configured = Boolean(clientId && clientSecret);
   return { clientId, clientSecret, env, apiBase, merchantEmail, configured };
 }
@@ -460,6 +457,25 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
   ]);
 });
 
+// IAB Authorized Sellers for Apps & Web (Google AdMob / AdSense verification)
+const APP_ADS_TXT_CONTENT =
+  'google.com, pub-6347791058416680, DIRECT, f08c47fec0942fa0\n';
+
+app.get(['/app-ads.txt', '/ads.txt'], (req, res) => {
+  const fileName = req.path === '/ads.txt' ? 'ads.txt' : 'app-ads.txt';
+  const distPath = path.resolve(process.cwd(), 'dist', fileName);
+  const publicPath = path.resolve(process.cwd(), 'public', fileName);
+  const filePath = fs.existsSync(distPath) ? distPath : publicPath;
+
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  if (fs.existsSync(filePath)) {
+    res.sendFile(filePath);
+  } else {
+    res.send(APP_ADS_TXT_CONTENT);
+  }
+});
+
 // Read-only Google Play & LiveOps Launch Readiness status (never returns any secrets)
 app.get('/api/launch/status', (_req, res) => {
   const packageName =
@@ -494,9 +510,10 @@ app.get('/api/launch/status', (_req, res) => {
   });
 });
 
-// Public PayPal SDK configuration (NEVER returns secret keys or merchant PII)
+// Public PayPal & Google Play Billing configuration (NEVER returns secret keys or merchant PII)
 app.get('/api/billing/paypal/config', (_req, res) => {
   const cfg = getPayPalServerConfig();
+  const googlePlayBillingLive = Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
@@ -504,6 +521,7 @@ app.get('/api/billing/paypal/config', (_req, res) => {
     clientId: cfg.configured ? cfg.clientId : '',
     env: cfg.env,
     currency: 'EUR',
+    googlePlayBillingLive,
   });
 });
 
@@ -552,6 +570,10 @@ app.post('/api/billing/paypal/create-order', billingLimiter, async (req, res) =>
         },
       }),
     });
+
+    if (orderRes.status === 401) {
+      cachedPayPalToken = null;
+    }
 
     const orderData = (await orderRes.json()) as { id?: string; message?: string };
     if (!orderRes.ok || !orderData.id) {
@@ -609,8 +631,13 @@ app.post('/api/billing/paypal/capture-order', billingLimiter, async (req, res) =
           Authorization: `Bearer ${authResult.accessToken}`,
           'Content-Type': 'application/json',
         },
+        body: '{}',
       }
     );
+
+    if (captureRes.status === 401) {
+      cachedPayPalToken = null;
+    }
 
     const captureData = (await captureRes.json()) as {
       id?: string;
@@ -649,7 +676,8 @@ app.post('/api/billing/paypal/capture-order', billingLimiter, async (req, res) =
       captureRecord.status !== 'COMPLETED' ||
       capturedCurrency !== 'EUR' ||
       Number(capturedAmount).toFixed(2) !== Number(skuInfo.priceValue).toFixed(2) ||
-      (capturedSku && capturedSku !== productId)
+      !capturedSku ||
+      capturedSku !== productId
     ) {
       console.error('PayPal capture amount/SKU mismatch:', {
         expectedSku: productId,
@@ -729,56 +757,56 @@ app.post('/api/billing/verify-google-play', billingLimiter, async (req, res) => 
       return;
     }
 
-    const serviceAccountJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
-    const packageName =
-      process.env.GOOGLE_PLAY_PACKAGE_NAME || process.env.ANDROID_PACKAGE_NAME || 'com.clublegacy.manager';
-
-    if (requestedProvider === 'google_play_twa' && serviceAccountJson) {
-      const check = await verifyWithGooglePlayApi(
-        packageName,
-        productId,
-        purchaseToken,
-        serviceAccountJson
-      );
-      if (!check.verified) {
-        res.status(402).json({
-          ok: false,
-          error: check.reason || 'Google Play could not verify this purchase.',
-        });
-        return;
-      }
-
-      verifiedGooglePlayTokens.add(orderTokenHash);
-      if (verifiedGooglePlayTokens.size > 10000) {
-        const oldest = verifiedGooglePlayTokens.values().next().value;
-        if (oldest) verifiedGooglePlayTokens.delete(oldest);
-      }
-
-      res.json({
-        ok: true,
-        provider: 'google_play_twa',
-        verified: true,
-        productId,
-        priceEur: skuInfo.priceEur,
-        cashGranted: skuInfo.cashGranted,
-        boostShotsGranted: skuInfo.boostShotsGranted,
-        orderTokenHash,
-        message: `${skuInfo.label} verified via Google Play Billing.`,
+    if (requestedProvider !== 'google_play_twa') {
+      res.status(403).json({
+        ok: false,
+        error: 'Preview sandbox checkout is disabled. Please complete payment with PayPal or Google Play.',
       });
       return;
     }
 
-    // Preview / Sandbox checkout mode (when outside Android TWA or before Play Console service account is attached)
+    const serviceAccountJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+    const packageName =
+      process.env.GOOGLE_PLAY_PACKAGE_NAME || process.env.ANDROID_PACKAGE_NAME || 'com.clublegacy.manager';
+
+    if (!serviceAccountJson) {
+      res.status(503).json({
+        ok: false,
+        error: 'Google Play Billing verification is not active yet. Please pay via PayPal / Card.',
+      });
+      return;
+    }
+
+    const check = await verifyWithGooglePlayApi(
+      packageName,
+      productId,
+      purchaseToken,
+      serviceAccountJson
+    );
+    if (!check.verified) {
+      res.status(402).json({
+        ok: false,
+        error: check.reason || 'Google Play could not verify this purchase.',
+      });
+      return;
+    }
+
+    verifiedGooglePlayTokens.add(orderTokenHash);
+    if (verifiedGooglePlayTokens.size > 10000) {
+      const oldest = verifiedGooglePlayTokens.values().next().value;
+      if (oldest) verifiedGooglePlayTokens.delete(oldest);
+    }
+
     res.json({
       ok: true,
-      provider: requestedProvider === 'google_play_twa' ? 'google_play_twa' : 'sandbox_preview',
-      verified: false,
+      provider: 'google_play_twa',
+      verified: true,
       productId,
       priceEur: skuInfo.priceEur,
       cashGranted: skuInfo.cashGranted,
       boostShotsGranted: skuInfo.boostShotsGranted,
       orderTokenHash,
-      message: `${skuInfo.label} credited in Preview Sandbox mode.`,
+      message: `${skuInfo.label} verified via Google Play Billing.`,
     });
   } catch (err) {
     console.error('Billing verify error:', err);
@@ -1214,12 +1242,19 @@ app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
   }
 });
 
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, status: 'healthy' });
+});
+
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(process.cwd(), 'dist');
+  const hasDistBuild = fs.existsSync(path.join(distDir, 'index.html'));
+  const isDev =
+    process.env.VITE_DEV_SERVER === 'true' ||
+    (process.env.NODE_ENV !== 'production' && !process.env.K_SERVICE && !hasDistBuild);
   const httpServer = http.createServer(app);
 
-  if (!isProd) {
+  if (isDev) {
     const hmrDisabled = process.env.DISABLE_HMR === 'true' || process.env.ENABLE_HMR !== 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1283,7 +1318,7 @@ export class ErrorOverlay extends HTMLElement {}
     }
 
     app.use(vite.middlewares);
-  } else if (fs.existsSync(distDir)) {
+  } else if (hasDistBuild) {
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
@@ -1309,8 +1344,11 @@ export class ErrorOverlay extends HTMLElement {}
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Club Legacy server running on http://0.0.0.0:${PORT}`);
+    console.log(`Club Legacy server running on http://0.0.0.0:${PORT} (mode=${isDev ? 'dev' : 'prod'})`);
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});

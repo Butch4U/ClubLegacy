@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
-  Loader2,
   Lock,
   Palette,
   RotateCcw,
@@ -89,9 +88,11 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
   const [kits, setKits] = useState<ClubKits>(initialKits);
   const [activeSlot, setActiveSlot] = useState<KitSlot>('home');
   const [colorTarget, setColorTarget] = useState<ColorTarget>('primaryColor');
-  const [confirmAddonId, setConfirmAddonId] = useState<KitAddonId | null>(null);
-  const [purchasingAddonId, setPurchasingAddonId] = useState<KitAddonId | null>(null);
   const [sponsorError, setSponsorError] = useState<string | null>(null);
+
+  const openAddonCheckout = (addonId: KitAddonId) => {
+    void onBuyKitAddon(addonId);
+  };
 
   // IMPORTANT: Only seed draft state when modal transitions from closed -> open.
   // App.tsx ticks `nowMs` every second; resetting on `initialKits` reference changes would wipe edits!
@@ -105,8 +106,6 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
       });
       setActiveSlot('home');
       setColorTarget('primaryColor');
-      setConfirmAddonId(null);
-      setPurchasingAddonId(null);
       setSponsorError(null);
     }
     wasOpenRef.current = open;
@@ -249,9 +248,6 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
 
   const homeAwayDist = getColorDistance(kits.home.primaryColor, kits.away.primaryColor);
   const hasGoodContrast = homeAwayDist >= 115;
-  const confirmAddon = confirmAddonId
-    ? KIT_ADDON_DEFINITIONS.find((a) => a.id === confirmAddonId) ?? null
-    : null;
 
   return (
     <div
@@ -384,7 +380,6 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {KIT_ADDON_DEFINITIONS.map((addon) => {
                   const owned = isKitAddonUnlocked(unlockedAddons, addon.id);
-                  const isBusy = purchasingAddonId === addon.id;
                   return (
                     <div
                       key={addon.id}
@@ -417,64 +412,17 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                       {!owned && (
                         <button
                           type="button"
-                          disabled={purchasingAddonId !== null}
-                          onClick={() => setConfirmAddonId(addon.id)}
-                          className="w-full py-1.5 rounded-lg bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 disabled:opacity-60 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition-all"
+                          onClick={() => openAddonCheckout(addon.id)}
+                          className="w-full py-1.5 rounded-lg bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition-all"
                         >
-                          {isBusy ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Sparkles className="w-3 h-3" />
-                          )}
-                          <span>{isBusy ? 'Unlocking...' : `Unlock ${addon.priceEur}`}</span>
+                          <Sparkles className="w-3 h-3" />
+                          <span>Unlock {addon.priceEur} · PayPal / Play</span>
                         </button>
                       )}
                     </div>
                   );
                 })}
               </div>
-
-              {/* Inline €2.00 Confirmation Box (No window.confirm!) */}
-              {confirmAddon && (
-                <div className="rounded-lg border-2 border-[#FF2800]/75 bg-[#131E38] p-3 space-y-2">
-                  <div className="text-xs font-bold text-white">
-                    Unlock {confirmAddon.title} ({confirmAddon.priceEur})
-                  </div>
-                  <p className="text-[11px] text-slate-300">
-                    Permanent cosmetic studio upgrade across Home, Away &amp; 3rd Kits. Verified via Google Play Billing.
-                  </p>
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={purchasingAddonId !== null}
-                      onClick={() => setConfirmAddonId(null)}
-                      className="px-3 py-1.5 rounded-lg border border-[#1B2D52] text-[11px] font-semibold text-slate-300 hover:bg-[#1B2D52]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={purchasingAddonId !== null}
-                      onClick={async () => {
-                        const target = confirmAddon.id;
-                        setPurchasingAddonId(target);
-                        try {
-                          await onBuyKitAddon(target);
-                        } finally {
-                          setPurchasingAddonId(null);
-                          setConfirmAddonId(null);
-                        }
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-[11px] font-bold flex items-center gap-1.5"
-                    >
-                      {purchasingAddonId === confirmAddon.id && (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      )}
-                      <span>Confirm {confirmAddon.priceEur}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
@@ -521,7 +469,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                 {!hasPatternsAddon && (
                   <button
                     type="button"
-                    onClick={() => setConfirmAddonId('kit_addon_patterns')}
+                    onClick={() => openAddonCheckout('kit_addon_patterns')}
                     className="text-[10px] font-mono font-bold text-[#FF7A63] hover:text-white underline"
                   >
                     Unlock Pro Patterns (€2.00)
@@ -538,7 +486,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (locked && pat.requiredAddon) {
-                          setConfirmAddonId(pat.requiredAddon);
+                          openAddonCheckout(pat.requiredAddon);
                           return;
                         }
                         updateActiveKit({ pattern: pat.id });
@@ -577,7 +525,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                   type="button"
                   onClick={() => {
                     if (!hasMetallicsAddon) {
-                      setConfirmAddonId('kit_addon_metallics');
+                      openAddonCheckout('kit_addon_metallics');
                       return;
                     }
                     updateActiveKit({ fabricSheen: !activeKit.fabricSheen });
@@ -651,7 +599,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                   {!hasMetallicsAddon && (
                     <button
                       type="button"
-                      onClick={() => setConfirmAddonId('kit_addon_metallics')}
+                      onClick={() => openAddonCheckout('kit_addon_metallics')}
                       className="text-[10px] font-mono font-bold text-[#FF7A63] hover:text-white underline"
                     >
                       Unlock €2.00
@@ -674,7 +622,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                         }
                         onClick={() => {
                           if (!hasMetallicsAddon) {
-                            setConfirmAddonId('kit_addon_metallics');
+                            openAddonCheckout('kit_addon_metallics');
                             return;
                           }
                           handleApplyColor(swatch.hex);
@@ -708,7 +656,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmAddonId('kit_addon_metallics')}
+                      onClick={() => openAddonCheckout('kit_addon_metallics')}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#1B2D52] bg-[#060B16] text-[11px] font-mono text-slate-300 hover:border-[#FF2800]/70 hover:text-white"
                     >
                       <Lock className="w-3 h-3 text-[#FF7A63]" />
@@ -728,7 +676,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                 {!hasFinishesAddon && (
                   <button
                     type="button"
-                    onClick={() => setConfirmAddonId('kit_addon_finishes')}
+                    onClick={() => openAddonCheckout('kit_addon_finishes')}
                     className="text-[10px] font-mono font-bold text-[#FF7A63] hover:text-white underline"
                   >
                     Unlock Elite Finishes (€2.00)
@@ -747,7 +695,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (locked && col.requiredAddon) {
-                          setConfirmAddonId(col.requiredAddon);
+                          openAddonCheckout(col.requiredAddon);
                           return;
                         }
                         updateActiveKit({ collar: col.id });
@@ -783,7 +731,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                           type="button"
                           onClick={() => {
                             if (locked && trim.requiredAddon) {
-                              setConfirmAddonId(trim.requiredAddon);
+                              openAddonCheckout(trim.requiredAddon);
                               return;
                             }
                             updateActiveKit({ sleeveTrim: trim.id });
@@ -818,7 +766,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                           type="button"
                           onClick={() => {
                             if (locked && badge.requiredAddon) {
-                              setConfirmAddonId(badge.requiredAddon);
+                              openAddonCheckout(badge.requiredAddon);
                               return;
                             }
                             updateActiveKit({ sleeveBadge: badge.id });
@@ -851,7 +799,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                 {!hasPrintAddon ? (
                   <button
                     type="button"
-                    onClick={() => setConfirmAddonId('kit_addon_print')}
+                    onClick={() => openAddonCheckout('kit_addon_print')}
                     className="text-[10px] font-mono font-bold text-[#FF7A63] hover:text-white underline"
                   >
                     Unlock Sponsor &amp; Fonts (€2.00)
@@ -885,7 +833,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmAddonId('kit_addon_print')}
+                      onClick={() => openAddonCheckout('kit_addon_print')}
                       className="w-full h-9 px-3 rounded-lg bg-[#060B16] border border-[#1B2D52] hover:border-[#FF2800]/60 text-xs text-slate-400 hover:text-white flex items-center justify-between"
                     >
                       <span>Add custom chest sponsor text</span>
@@ -919,7 +867,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmAddonId('kit_addon_print')}
+                      onClick={() => openAddonCheckout('kit_addon_print')}
                       className="w-full h-9 px-3 rounded-lg bg-[#060B16] border border-[#1B2D52] hover:border-[#FF2800]/60 text-xs font-mono text-slate-400 hover:text-white flex items-center justify-between"
                     >
                       <span>#10</span>
@@ -940,7 +888,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (locked && font.requiredAddon) {
-                          setConfirmAddonId(font.requiredAddon);
+                          openAddonCheckout(font.requiredAddon);
                           return;
                         }
                         updateActiveKit({ numberFont: font.id });

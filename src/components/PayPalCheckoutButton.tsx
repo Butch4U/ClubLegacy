@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { Loader2, AlertCircle, RotateCcw } from 'lucide-react';
 import {
   BillingCheckoutResult,
   capturePayPalOrder,
@@ -8,6 +8,7 @@ import {
 } from '../services/playBilling';
 
 interface PayPalButtonsInstance {
+  isEligible?: () => boolean;
   render: (container: HTMLElement) => Promise<void>;
   close?: () => Promise<void> | void;
 }
@@ -58,13 +59,24 @@ function loadOfficialPayPalSdk(clientId: string, currency: 'EUR'): Promise<PayPa
 
   loadedClientId = clientId;
   sdkLoadPromise = new Promise<PayPalNamespace>((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      sdkLoadPromise = null;
+      reject(new Error('PayPal Checkout took too long to load. Please tap Retry.'));
+    }, 12_000);
+
     const script = document.createElement('script');
     script.id = PAYPAL_SDK_SCRIPT_ID;
     script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
       clientId
-    )}&currency=${encodeURIComponent(currency)}&intent=capture&components=buttons`;
+    )}&currency=${encodeURIComponent(currency)}&intent=capture&components=buttons&enable-funding=card`;
     script.async = true;
     script.onload = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
       if (window.paypal) {
         resolve(window.paypal);
       } else {
@@ -73,8 +85,11 @@ function loadOfficialPayPalSdk(clientId: string, currency: 'EUR'): Promise<PayPa
       }
     };
     script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
       sdkLoadPromise = null;
-      reject(new Error('Unable to load the official PayPal Checkout SDK.'));
+      reject(new Error('Unable to load the official PayPal Checkout SDK. Check your connection and retry.'));
     };
     document.head.appendChild(script);
   });
@@ -102,6 +117,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [sdkState, setSdkState] = useState<'loading' | 'ready' | 'capturing' | 'error'>('loading');
   const [errorText, setErrorText] = useState<string>('');
+  const [retryTick, setRetryTick] = useState(0);
 
   const onSuccessRef = useRef(onSuccess);
   const onCancelRef = useRef(onCancel);
@@ -211,7 +227,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
         containerRef.current.replaceChildren();
       }
     };
-  }, [clientId, currency, productId]);
+  }, [clientId, currency, productId, retryTick]);
 
   return (
     <div className="space-y-2.5">
@@ -230,9 +246,24 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
       )}
 
       {errorText && (
-        <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-          <span>{errorText}</span>
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <span>{errorText}</span>
+          </div>
+          {sdkState === 'error' && (
+            <button
+              type="button"
+              onClick={() => {
+                sdkLoadPromise = null;
+                setRetryTick((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#1A9BFF] text-white text-[11px] font-bold transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Retry Loading PayPal</span>
+            </button>
+          )}
         </div>
       )}
 

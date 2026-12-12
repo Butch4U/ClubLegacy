@@ -66,6 +66,7 @@ export interface PayPalPublicConfig {
   clientId: string;
   env: 'sandbox' | 'live';
   currency: 'EUR';
+  googlePlayBillingLive: boolean;
 }
 
 export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
@@ -77,6 +78,7 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
         clientId: '',
         env: 'live',
         currency: 'EUR',
+        googlePlayBillingLive: false,
       };
     }
     const data = await res.json();
@@ -85,6 +87,7 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
       clientId: typeof data.clientId === 'string' ? data.clientId : '',
       env: data.env === 'sandbox' ? 'sandbox' : 'live',
       currency: 'EUR',
+      googlePlayBillingLive: Boolean(data.googlePlayBillingLive),
     };
   } catch {
     return {
@@ -92,6 +95,7 @@ export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
       clientId: '',
       env: 'live',
       currency: 'EUR',
+      googlePlayBillingLive: false,
     };
   }
 }
@@ -237,85 +241,100 @@ export async function purchaseCashPack(productId: PlayProductSku): Promise<Billi
     throw new Error('Unknown store pack SKU.');
   }
 
-  let purchaseToken = '';
-  let provider: 'google_play_twa' | 'sandbox_preview' = 'sandbox_preview';
-
-  // 1. If running inside Android Trusted Web Activity (TWA) with Google Play Billing enabled:
-  if (isGooglePlayDigitalGoodsAvailable() && typeof window.PaymentRequest === 'function') {
-    try {
-      const service = await window.getDigitalGoodsService!(GOOGLE_PLAY_BILLING_METHOD);
-      const paymentMethods: PaymentMethodData[] = [
-        {
-          supportedMethods: GOOGLE_PLAY_BILLING_METHOD,
-          data: { sku: productId },
-        },
-      ];
-      const paymentDetails: PaymentDetailsInit = {
-        total: {
-          label: catalogPack.title,
-          amount: {
-            currency: 'EUR',
-            value: catalogPack.priceValue,
-          },
-        },
-      };
-
-      const request = new window.PaymentRequest(paymentMethods, paymentDetails);
-      const response = await request.show();
-      const details = response.details as { purchaseToken?: string } | undefined;
-      purchaseToken = details?.purchaseToken || '';
-
-      if (!purchaseToken) {
-        await response.complete('fail');
-        return {
-          ok: false,
-          provider: 'google_play_twa',
-          verified: false,
-          productId,
-          cashGranted: 0,
-          boostShotsGranted: 0,
-          priceEur: catalogPack.priceEur,
-          orderTokenHash: 'missing_token',
-          message: 'Google Play did not return a purchase token.',
-        };
-      }
-
-      provider = 'google_play_twa';
-      await response.complete('success');
-
-      // Consume consumable pack so user can buy again later
-      if (service && typeof service.consume === 'function') {
-        await service.consume(purchaseToken).catch(() => {});
-      }
-    } catch (err) {
-      const errName = err instanceof Error ? err.name : '';
-      if (errName === 'AbortError') {
-        return {
-          ok: false,
-          cancelled: true,
-          provider: 'google_play_twa',
-          verified: false,
-          productId,
-          cashGranted: 0,
-          boostShotsGranted: 0,
-          priceEur: catalogPack.priceEur,
-          orderTokenHash: 'cancelled',
-          message: 'Google Play checkout was cancelled.',
-        };
-      }
-      console.warn('Google Play TWA bridge unavailable in browser preview, using sandbox:', err);
-      provider = 'sandbox_preview';
-    }
+  if (!isGooglePlayDigitalGoodsAvailable() || typeof window.PaymentRequest !== 'function') {
+    return {
+      ok: false,
+      provider: 'google_play_twa',
+      verified: false,
+      productId,
+      cashGranted: 0,
+      boostShotsGranted: 0,
+      priceEur: catalogPack.priceEur,
+      orderTokenHash: 'unavailable',
+      message: 'Google Play Billing is only available inside the Android app. Please use PayPal or Card above.',
+    };
   }
 
-  // 2. Verify purchase & map reward server-side via /api/billing/verify-google-play
+  let purchaseToken = '';
+  let service: DigitalGoodsService | null = null;
+
+  // 1. Trigger native Android Trusted Web Activity (TWA) Google Play Billing sheet
+  try {
+    service = await window.getDigitalGoodsService!(GOOGLE_PLAY_BILLING_METHOD);
+    const paymentMethods: PaymentMethodData[] = [
+      {
+        supportedMethods: GOOGLE_PLAY_BILLING_METHOD,
+        data: { sku: productId },
+      },
+    ];
+    const paymentDetails: PaymentDetailsInit = {
+      total: {
+        label: catalogPack.title,
+        amount: {
+          currency: 'EUR',
+          value: catalogPack.priceValue,
+        },
+      },
+    };
+
+    const request = new window.PaymentRequest(paymentMethods, paymentDetails);
+    const response = await request.show();
+    const details = response.details as { purchaseToken?: string } | undefined;
+    purchaseToken = details?.purchaseToken || '';
+
+    if (!purchaseToken) {
+      await response.complete('fail');
+      return {
+        ok: false,
+        provider: 'google_play_twa',
+        verified: false,
+        productId,
+        cashGranted: 0,
+        boostShotsGranted: 0,
+        priceEur: catalogPack.priceEur,
+        orderTokenHash: 'missing_token',
+        message: 'Google Play did not return a purchase token.',
+      };
+    }
+
+    await response.complete('success');
+  } catch (err) {
+    const errName = err instanceof Error ? err.name : '';
+    if (errName === 'AbortError') {
+      return {
+        ok: false,
+        cancelled: true,
+        provider: 'google_play_twa',
+        verified: false,
+        productId,
+        cashGranted: 0,
+        boostShotsGranted: 0,
+        priceEur: catalogPack.priceEur,
+        orderTokenHash: 'cancelled',
+        message: 'Google Play checkout was cancelled.',
+      };
+    }
+    return {
+      ok: false,
+      provider: 'google_play_twa',
+      verified: false,
+      productId,
+      cashGranted: 0,
+      boostShotsGranted: 0,
+      priceEur: catalogPack.priceEur,
+      orderTokenHash: 'play_error',
+      message: 'Google Play checkout could not be started. Please try again or pay with PayPal above.',
+    };
+  }
+
+  // 2. Verify purchase token cryptographically on server via /api/billing/verify-google-play
   const verifyRes = await fetch('/api/billing/verify-google-play', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       productId,
-      purchaseToken: purchaseToken || `sandbox_${Date.now().toString(36)}`,
-      provider,
+      purchaseToken,
+      provider: 'google_play_twa',
       uid: auth.currentUser?.uid || 'guest_local',
     }),
   });
@@ -325,14 +344,23 @@ export async function purchaseCashPack(productId: PlayProductSku): Promise<Billi
     throw new Error(data.error || 'Server purchase verification failed.');
   }
 
+  // Consume consumable pack ONLY after server verification succeeds (permanent kit add-ons are non-consumable)
+  if (
+    catalogPack.category !== 'kit' &&
+    service &&
+    typeof service.consume === 'function'
+  ) {
+    await service.consume(purchaseToken).catch(() => {});
+  }
+
   const orderTokenHash =
     typeof data.orderTokenHash === 'string' && data.orderTokenHash.length >= 8
       ? data.orderTokenHash
-      : await hashToken(purchaseToken || `sandbox_${Date.now()}`);
+      : await hashToken(`gplay:${productId}:${purchaseToken}`);
 
   const result: BillingCheckoutResult = {
     ok: true,
-    provider: data.provider === 'google_play_twa' ? 'google_play_twa' : 'sandbox_preview',
+    provider: 'google_play_twa',
     verified: Boolean(data.verified),
     productId,
     cashGranted: Number(data.cashGranted ?? catalogPack.cashAmount),
