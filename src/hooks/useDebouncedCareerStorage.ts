@@ -1,40 +1,56 @@
 import { useEffect, useRef } from 'react';
 import { CareerState } from '../types/game';
+import { encryptLocalData } from '../utils/cryptoVault';
 
 /**
- * Persists saved careers to localStorage with debouncing so frequent UI ticks
- * never block the main thread with synchronous JSON.stringify writes every second.
- * Also flushes synchronously on tab unload / hide so progress is never lost.
+ * Persists saved careers to localStorage encrypted with AES-256-GCM (Web Crypto API)
+ * using debouncing so frequent UI ticks never block the main thread.
+ * Maintains the latest encrypted envelope in memory so unload/visibility flushes
+ * write ciphertext synchronously without ever storing plaintext user data.
  */
 export function useDebouncedCareerStorage(
   storageKey: string,
   careers: CareerState[],
-  delayMs = 800
+  delayMs = 800,
+  enabled = true
 ): void {
-  const latestRef = useRef(careers);
+  const latestCipherRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
-    latestRef.current = careers;
+    if (!enabled) return;
+    let cancelled = false;
     dirtyRef.current = true;
 
     const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(latestRef.current));
-        dirtyRef.current = false;
-      } catch {
-        // Ignore storage quota errors cleanly
-      }
+      const serialized = JSON.stringify(careers);
+      void encryptLocalData(serialized, 'career')
+        .then((cipher) => {
+          if (cancelled) return;
+          latestCipherRef.current = cipher;
+          try {
+            window.localStorage.setItem(storageKey, cipher);
+            dirtyRef.current = false;
+          } catch {
+            // Ignore storage quota errors cleanly
+          }
+        })
+        .catch(() => {
+          // If SubtleCrypto is unavailable in a non-secure context, avoid throwing
+        });
     }, delayMs);
 
-    return () => window.clearTimeout(timer);
-  }, [storageKey, careers, delayMs]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [storageKey, careers, delayMs, enabled]);
 
   useEffect(() => {
-    const flushIfDirty = () => {
-      if (!dirtyRef.current) return;
+    const flushEncryptedIfDirty = () => {
+      if (!enabled || !dirtyRef.current || !latestCipherRef.current) return;
       try {
-        window.localStorage.setItem(storageKey, JSON.stringify(latestRef.current));
+        window.localStorage.setItem(storageKey, latestCipherRef.current);
         dirtyRef.current = false;
       } catch {
         // Ignore storage quota errors cleanly
@@ -43,16 +59,16 @@ export function useDebouncedCareerStorage(
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        flushIfDirty();
+        flushEncryptedIfDirty();
       }
     };
 
-    window.addEventListener('beforeunload', flushIfDirty);
+    window.addEventListener('beforeunload', flushEncryptedIfDirty);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      flushIfDirty();
-      window.removeEventListener('beforeunload', flushIfDirty);
+      flushEncryptedIfDirty();
+      window.removeEventListener('beforeunload', flushEncryptedIfDirty);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [storageKey]);
+  }, [storageKey, enabled]);
 }

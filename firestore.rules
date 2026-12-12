@@ -42,13 +42,16 @@ service cloud.firestore {
     // === Validation Blueprints (Pillar 2: Anti-Update-Gap) ===
     function isValidUserPrivateProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'friendCode', 'language', 'provider', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'friendCode', 'language', 'provider', 'createdAt', 'updatedAt'])
-        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'friendCode', 'language', 'provider', 'encryptedVault', 'moderationStrikes', 'chatSuspended', 'createdAt', 'updatedAt'])
+        && data.uid is string && (data.uid == request.auth.uid || isAdmin()) && isValidId(data.uid)
         && (!('email' in data) || (data.email is string && data.email.size() <= 200))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && isValidFriendCode(data.friendCode)
         && data.language is string && data.language.size() >= 2 && data.language.size() <= 12
         && data.provider is string && data.provider in ['google', 'google_play', 'email']
+        && (!('encryptedVault' in data) || (data.encryptedVault is string && data.encryptedVault.size() <= 2400))
+        && (!('moderationStrikes' in data) || (data.moderationStrikes is number && data.moderationStrikes >= 0 && data.moderationStrikes <= 10))
+        && (!('chatSuspended' in data) || data.chatSuspended is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -127,8 +130,27 @@ service cloud.firestore {
         && data.keys().hasOnly(['senderUid', 'senderName', 'text', 'createdAt'])
         && data.senderUid is string && data.senderUid == request.auth.uid && isValidId(data.senderUid)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2400
         && data.createdAt is timestamp;
+    }
+
+    function isValidSafetyReport(data) {
+      return data.keys().hasAll(['incidentType', 'reporterUid', 'reporterName', 'offenderUid', 'offenderName', 'chatId', 'category', 'details', 'stepsTakenSummary', 'status', 'recipientEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['incidentType', 'reporterUid', 'reporterName', 'offenderUid', 'offenderName', 'chatId', 'category', 'details', 'stepsTakenSummary', 'status', 'recipientEmail', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.incidentType is string && data.incidentType in ['user_report', 'auto_illegal_block', 'repeat_offense_termination']
+        && data.reporterUid is string && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80
+        && data.offenderUid is string && isValidId(data.offenderUid)
+        && data.offenderName is string && data.offenderName.size() >= 1 && data.offenderName.size() <= 80
+        && data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 && isValidId(data.chatId)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.details is string && data.details.size() >= 3 && data.details.size() <= 1500
+        && data.stepsTakenSummary is string && data.stepsTakenSummary.size() >= 3 && data.stepsTakenSummary.size() <= 1500
+        && data.status is string && data.status in ['open', 'reviewing', 'resolved']
+        && data.recipientEmail is string && data.recipientEmail == 'devilz4thewin@gmail.com'
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidSupportTicket(data) {
@@ -331,24 +353,41 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/onlineDivisions/$(divisionId)/entries/$(request.auth.uid));
     }
 
-    // === 1. Private User Profiles (PII-Isolated) ===
+    function isUserChatSuspended(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && ('chatSuspended' in get(/databases/$(database)/documents/users/$(uid)).data)
+        && get(/databases/$(database)/documents/users/$(uid)).data.chatSuspended == true;
+    }
+
+    // === 1. Private User Profiles (PII-Isolated & AES-256 Vault) ===
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserPrivateProfile(incoming())
+        && (!('moderationStrikes' in incoming()) || incoming().moderationStrikes == 0)
+        && (!('chatSuspended' in incoming()) || incoming().chatSuspended == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isOwner(userId)
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserPrivateProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().friendCode == existing().friendCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'email', 'provider', 'updatedAt']);
-      allow delete: if isOwner(userId) && isValidId(userId);
+        && (
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'email', 'provider', 'encryptedVault', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().chatSuspended == true
+            && (!('moderationStrikes' in existing()) || incoming().moderationStrikes >= existing().moderationStrikes)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['moderationStrikes', 'chatSuspended', 'updatedAt'])) ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['moderationStrikes', 'chatSuspended', 'updatedAt']))
+        );
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
     }
 
     // === 2. Public Non-PII Manager Profiles ===
@@ -463,7 +502,8 @@ service cloud.firestore {
           && isValidChatMessage(incoming())
           && incoming().createdAt == request.time
           && isChatParticipant(chatId)
-          && !isPairBlocked(chatId);
+          && !isPairBlocked(chatId)
+          && !isUserChatSuspended(request.auth.uid);
         allow update, delete: if false;
       }
     }
@@ -729,6 +769,33 @@ service cloud.firestore {
           'referredName', 'referredClub', 'matchesWon', 'campusLevelSum', 'clubOvr', 'topFourFinished', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // === 14. Safety Reports & Automated Illegal-Content Audit Log ===
+    match /safetyReports/{reportId} {
+      allow get: if isSignedIn()
+        && isValidId(reportId)
+        && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(reportId)
+        && isValidSafetyReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(reportId)
+        && isValidSafetyReport(incoming())
+        && isAdmin()
+        && existing().status != 'resolved'
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().offenderUid == existing().offenderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reportId);
     }
   }
 }

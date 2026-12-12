@@ -4,6 +4,7 @@ import {
   Ban,
   Check,
   Copy,
+  Flag,
   Gift,
   Lock,
   MessageSquare,
@@ -48,6 +49,13 @@ import {
   inspectIncomingChatMessage,
   moderateChatMessage,
 } from '../utils/contentFilter';
+import { decryptChatMessage, encryptChatMessage } from '../utils/cryptoVault';
+import {
+  enforceIllegalChatViolation,
+  SAFETY_REPORT_REASONS,
+  SafetyReportReason,
+  submitUserSafetyReport,
+} from '../services/safetyModeration';
 import {
   buildInviteLink,
   REFERRAL_MILESTONES,
@@ -80,6 +88,7 @@ interface FriendsChatDrawerProps {
     boostShots: number,
     label: string
   ) => void;
+  onAccountTerminated?: () => void;
 }
 
 interface FriendRequestDoc {
@@ -131,6 +140,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
   onPolicyChanged,
   onRedeemReferralCode,
   onClaimReferralMilestone,
+  onAccountTerminated,
 }) => {
   const { t } = useLanguage();
   const [tab, setTab] = useState<FriendsDrawerTab>('friends');
@@ -164,8 +174,22 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     severity: 'illegal' | 'profanity';
     title: string;
     message: string;
+    stepsTaken?: string[];
   } | null>(null);
-  const [safetyStrikes, setSafetyStrikes] = useState(0);
+  const [safetyStrikes, setSafetyStrikes] = useState(account?.moderationStrikes ?? 0);
+  const [chatSuspended, setChatSuspended] = useState(Boolean(account?.chatSuspended));
+
+  // Separate Report User / Message panel state
+  const [reportDraft, setReportDraft] = useState<{
+    targetUid: string;
+    targetName: string;
+    friendshipId?: string;
+    messageSnippet?: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<SafetyReportReason>('sexual_services');
+  const [reportNote, setReportNote] = useState('');
+  const [reportAlsoBlock, setReportAlsoBlock] = useState(false);
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   // Firestore social state (backed by friendRequests/{pairId}, chats/{pairId}, userBlocks/{pairId})
   const [incomingAll, setIncomingAll] = useState<FriendRequestDoc[]>([]);
@@ -189,7 +213,9 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     if (account?.friendRequestPolicy) {
       setFriendPolicy(account.friendRequestPolicy);
     }
-  }, [account?.friendRequestPolicy]);
+    setSafetyStrikes(account?.moderationStrikes ?? 0);
+    setChatSuspended(Boolean(account?.chatSuspended));
+  }, [account?.friendRequestPolicy, account?.moderationStrikes, account?.chatSuspended]);
 
   const handleToggleProfanityFilter = (nextVal: boolean) => {
     setProfanityFilterEnabled(nextVal);
@@ -364,12 +390,13 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
   const activeChatId =
     account && activeFriend ? makePairId(account.uid, activeFriend.peerUid) : null;
 
-  // Subscribe to real-time chat messages for the selected friend
+  // Subscribe to real-time AES-256-GCM encrypted chat messages for the selected friend
   useEffect(() => {
-    if (!open || !activeChatId || !activeFriend || isLockedGuest) {
+    if (!open || !activeChatId || !activeFriend || !account || isLockedGuest) {
       setMessages([]);
       return;
     }
+    let active = true;
     const q = query(
       collection(db, 'chats', activeChatId, 'messages'),
       orderBy('createdAt', 'asc'),
@@ -378,17 +405,28 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const list: ChatMessageDoc[] = snap.docs.map((d) => ({
+        const rawDocs: ChatMessageDoc[] = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<ChatMessageDoc, 'id'>),
         }));
-        setMessages(list);
-        setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+        void Promise.all(
+          rawDocs.map(async (msg) => ({
+            ...msg,
+            text: await decryptChatMessage(activeChatId, account.uid, activeFriend.peerUid, msg.text),
+          }))
+        ).then((decryptedList) => {
+          if (!active) return;
+          setMessages(decryptedList);
+          setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+        });
       },
       (err) => console.error('Chat listener error:', err)
     );
-    return () => unsub();
-  }, [open, activeChatId, activeFriend, isLockedGuest]);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [open, activeChatId, activeFriend, account?.uid, isLockedGuest]);
 
   const handleCopyText = async (value: string, type: 'code' | 'link') => {
     try {
@@ -613,22 +651,96 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     }
   };
 
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account || !reportDraft || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      const chatId = makePairId(account.uid, reportDraft.targetUid);
+      if (reportAlsoBlock) {
+        await handleBlockUser(
+          reportDraft.targetUid,
+          reportDraft.targetName,
+          reportDraft.friendshipId
+        );
+      }
+      const res = await submitUserSafetyReport({
+        reporter: account,
+        targetUid: reportDraft.targetUid,
+        targetName: reportDraft.targetName,
+        chatId,
+        reason: reportReason,
+        note: reportNote,
+        messageSnippet: reportDraft.messageSnippet,
+        alsoBlocked: reportAlsoBlock,
+      });
+      setReportDraft(null);
+      setReportNote('');
+      setReportAlsoBlock(false);
+      setStatusMsg({
+        type: 'ok',
+        text: `Report submitted for ${reportDraft.targetName} and sent to developer (devilz4thewin@gmail.com) with ${res.stepsTaken.length} logged actions.`,
+      });
+    } catch {
+      setStatusMsg({ type: 'err', text: 'Could not submit report right now. Please try again.' });
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!account || !activeChatId || !activeFriend) return;
     const text = chatInput.trim();
     if (!text) return;
 
-    // Run Live Chat Moderator (Illegal content ALWAYS blocked; profanity obeys user toggle)
+    // Run Live Chat Moderator FIRST (Illegal content ALWAYS blocked & triggers strike enforcement)
     const mod = moderateChatMessage(text, { profanityFilterEnabled });
     if (!mod.allowed) {
-      if (mod.severity === 'illegal') {
-        setSafetyStrikes((prev) => prev + 1);
+      if (mod.severity === 'illegal' && mod.category) {
+        setSendingMsg(true);
+        const enforcement = await enforceIllegalChatViolation({
+          account,
+          peerUid: activeFriend.peerUid,
+          peerName: activeFriend.peerName,
+          chatId: activeChatId,
+          category: mod.category,
+          currentStrikes: safetyStrikes,
+        });
+        setSafetyStrikes(enforcement.newStrikeCount);
+        setChatSuspended(enforcement.chatSuspended);
+        setModeratorWarning({
+          severity: 'illegal',
+          title: enforcement.accountTerminated
+            ? 'Repeat Safety Violation — Account Deleted'
+            : mod.warningTitle ?? 'Prohibited Content — Communication Blocked',
+          message: enforcement.accountTerminated
+            ? 'Repeated violation of Club Legacy safety rules detected. Your account and data have been permanently deleted and the developer has been notified.'
+            : `${mod.warningMessage ?? 'This content is strictly prohibited.'} Warning #${enforcement.newStrikeCount}/2 — your chat communication is now blocked and any repeat violation will permanently delete your account.`,
+          stepsTaken: enforcement.stepsTaken,
+        });
+        setSendingMsg(false);
+        if (enforcement.accountTerminated) {
+          onAccountTerminated?.();
+        }
+        return;
       }
+
       setModeratorWarning({
-        severity: mod.severity === 'illegal' ? 'illegal' : 'profanity',
+        severity: 'profanity',
         title: mod.warningTitle ?? 'Chat Moderator Warning',
         message: mod.warningMessage ?? 'Message blocked by chat moderation.',
+      });
+      return;
+    }
+
+    // If sender's chat communication is suspended after an illegal-content strike, block sending
+    if (chatSuspended) {
+      setModeratorWarning({
+        severity: 'illegal',
+        title: 'Chat Communication Blocked (Safety Suspension)',
+        message:
+          'Your chat access is blocked following a prohibited-content violation (sexual services, drugs, or illegal activity). Any repeated violation will result in permanent account deletion. Contact devilz4thewin@gmail.com to appeal.',
       });
       return;
     }
@@ -637,6 +749,14 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     setSendingMsg(true);
     setChatInput('');
     try {
+      // Encrypt outgoing message with per-chat AES-256-GCM before storing in Firestore
+      const encryptedPayload = await encryptChatMessage(
+        activeChatId,
+        account.uid,
+        activeFriend.peerUid,
+        text.slice(0, 500)
+      );
+
       const chatRef = doc(db, 'chats', activeChatId);
       const chatSnap = await getDoc(chatRef);
       if (!chatSnap.exists()) {
@@ -646,14 +766,14 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
           participantB: isMeSmaller ? activeFriend.peerUid : account.uid,
           participantAName: (isMeSmaller ? account.displayName : activeFriend.peerName).slice(0, 75),
           participantBName: (isMeSmaller ? activeFriend.peerName : account.displayName).slice(0, 75),
-          lastMessageText: text.slice(0, 480),
+          lastMessageText: '[Encrypted message]',
           lastSenderUid: account.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
         await updateDoc(chatRef, {
-          lastMessageText: text.slice(0, 480),
+          lastMessageText: '[Encrypted message]',
           lastSenderUid: account.uid,
           updatedAt: serverTimestamp(),
         });
@@ -662,7 +782,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
       await addDoc(collection(db, 'chats', activeChatId, 'messages'), {
         senderUid: account.uid,
         senderName: account.displayName.slice(0, 75),
-        text: text.slice(0, 500),
+        text: encryptedPayload,
         createdAt: serverTimestamp(),
       });
     } catch (err) {
@@ -1319,11 +1439,12 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                     <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <div className="text-[11px] text-emerald-100 leading-relaxed">
                       <strong className="block text-emerald-300">
-                        Illegal &amp; Harmful Content Monitor: ALWAYS ON
+                        Zero-Tolerance Safety Monitor &amp; AES-256 Encryption: ALWAYS ON
                       </strong>
-                      Actively scans conversations for threats, scams, phishing, illegal goods,
-                      exploitation, doxxing, and hate speech, issuing instant warnings and blocking
-                      violations.
+                      Friendly football banter is welcome! However, offering sexual services, drugs,
+                      narcotics, weapons, scams, threats, or other illegal activity immediately blocks
+                      the sender&apos;s chat communication and permanently deletes the account on repeat
+                      violations. All direct messages are encrypted with AES-256-GCM.
                     </div>
                   </div>
 
@@ -1479,19 +1600,128 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() =>
+                        setReportDraft({
+                          targetUid: activeFriend.peerUid,
+                          targetName: activeFriend.peerName,
+                          friendshipId: activeFriend.friendshipId,
+                        })
+                      }
+                      className="px-2 py-1 rounded-md border border-amber-500/45 text-amber-300 hover:bg-amber-500/15 text-[11px] font-semibold flex items-center gap-1"
+                    >
+                      <Flag className="w-3 h-3" />
+                      Report
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
                         void handleBlockUser(
                           activeFriend.peerUid,
                           activeFriend.peerName,
                           activeFriend.friendshipId
                         )
                       }
-                      className="px-2 py-1 rounded-md border border-rose-500/40 text-rose-400 hover:bg-rose-500/15 text-[11px] flex items-center gap-1"
+                      className="px-2 py-1 rounded-md border border-rose-500/45 text-rose-400 hover:bg-rose-500/15 text-[11px] font-semibold flex items-center gap-1"
                     >
                       <Ban className="w-3 h-3" />
                       Block
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Safety Report Panel (Separate from Block) */}
+                {reportDraft && (
+                  <form
+                    onSubmit={handleSubmitReport}
+                    className="mx-3 mt-2.5 rounded-xl border border-amber-500/45 bg-[#121926] p-3 space-y-2.5 shrink-0 shadow-lg"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                        <Flag className="w-3.5 h-3.5 shrink-0" />
+                        <span>Report {reportDraft.targetName}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReportDraft(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 leading-snug">
+                      Friendly football banter is allowed. Report sexual services, drugs, scams, or
+                      serious abuse — our team receives an instant alert with all steps taken.
+                    </p>
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-mono uppercase text-slate-400">
+                        Reason
+                      </label>
+                      <select
+                        value={reportReason}
+                        onChange={(e) => setReportReason(e.target.value as SafetyReportReason)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0A0F14] border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+                      >
+                        {SAFETY_REPORT_REASONS.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <textarea
+                      value={reportNote}
+                      onChange={(e) => setReportNote(e.target.value)}
+                      placeholder="Optional details (what happened)..."
+                      rows={2}
+                      maxLength={500}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#0A0F14] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 resize-none"
+                    />
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reportAlsoBlock}
+                        onChange={(e) => setReportAlsoBlock(e.target.checked)}
+                        className="rounded border-slate-600"
+                      />
+                      <span>Also block {reportDraft.targetName} immediately</span>
+                    </label>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReportDraft(null)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-700 text-xs text-slate-300 hover:bg-slate-800"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingReport}
+                        className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs disabled:opacity-50"
+                      >
+                        {submittingReport ? 'Sending...' : 'Submit Report'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Chat Suspended Banner (Illegal Violation Enforcement) */}
+                {chatSuspended && (
+                  <div
+                    role="alert"
+                    className="mx-3 mt-2.5 px-3 py-2.5 rounded-xl border border-rose-500/60 bg-rose-950/50 text-rose-100 text-xs flex items-start gap-2 shrink-0"
+                  >
+                    <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-rose-200">
+                        Chat Communication Blocked (Strike {Math.max(1, safetyStrikes)}/2)
+                      </div>
+                      <p className="text-[11px] text-rose-200/90 leading-snug">
+                        Offering sexual services, drugs, or illegal items is strictly prohibited.
+                        Repeated violations result in permanent account deletion.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Live Chat Moderator Warning Banner */}
                 {moderatorWarning && (
@@ -1515,10 +1745,10 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                       <p className="text-[11px] opacity-90 mt-0.5 leading-snug">
                         {moderatorWarning.message}
                       </p>
-                      {moderatorWarning.severity === 'illegal' && safetyStrikes >= 2 && (
+                      {moderatorWarning.severity === 'illegal' && (
                         <p className="text-[10px] font-mono text-rose-300 mt-1">
-                          Moderator Notice: Warning #{safetyStrikes}. Continued illegal content will
-                          lead to account suspension.
+                          Enforcement Notice: Strike #{Math.max(1, safetyStrikes)}/2 · Developer alerted.
+                          Repeated violations permanently delete the account.
                         </p>
                       )}
                     </div>
@@ -1533,9 +1763,9 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                 )}
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                  <div className="text-[10px] font-mono text-center text-slate-500 pb-1">
-                    Protected by Club Legacy Safety Moderator · Illegal content is automatically
-                    flagged &amp; blocked.
+                  <div className="text-[10px] font-mono text-center text-slate-400 pb-1 leading-relaxed">
+                    AES-256 Encrypted Chat · Friendly football banter welcome! Sexual services, drugs,
+                    and illegal offers are strictly blocked &amp; lead to account deletion.
                   </div>
                   {messages.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-8">
@@ -1560,27 +1790,44 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                               {inspected.illegalWarning}
                             </p>
                             {!mine && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleBlockUser(
-                                    activeFriend.peerUid,
-                                    activeFriend.peerName,
-                                    activeFriend.friendshipId
-                                  )
-                                }
-                                className="mt-1 px-2.5 py-1 rounded-md bg-rose-500 text-white font-bold text-[11px] hover:bg-rose-400 inline-flex items-center gap-1"
-                              >
-                                <Ban className="w-3 h-3" />
-                                Block {activeFriend.peerName}
-                              </button>
+                              <div className="flex items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReportDraft({
+                                      targetUid: activeFriend.peerUid,
+                                      targetName: activeFriend.peerName,
+                                      friendshipId: activeFriend.friendshipId,
+                                      messageSnippet: `[Blocked ${inspected.illegalCategory || 'illegal'} message]`,
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 font-bold text-[11px] hover:bg-amber-400 inline-flex items-center gap-1"
+                                >
+                                  <Flag className="w-3 h-3" />
+                                  Report
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleBlockUser(
+                                      activeFriend.peerUid,
+                                      activeFriend.peerName,
+                                      activeFriend.friendshipId
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-md bg-rose-500 text-white font-bold text-[11px] hover:bg-rose-400 inline-flex items-center gap-1"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  Block
+                                </button>
+                              </div>
                             )}
                           </div>
                         );
                       }
 
                       return (
-                        <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                        <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                           <div
                             className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
                               mine
@@ -1599,6 +1846,39 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                               </span>
                             )}
                           </div>
+                          {!mine && (
+                            <div className="flex items-center gap-2 mt-0.5 px-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReportDraft({
+                                    targetUid: activeFriend.peerUid,
+                                    targetName: activeFriend.peerName,
+                                    friendshipId: activeFriend.friendshipId,
+                                    messageSnippet: inspected.displayText.slice(0, 160),
+                                  })
+                                }
+                                className="text-[10px] text-slate-500 hover:text-amber-300 inline-flex items-center gap-0.5 transition-colors"
+                              >
+                                <Flag className="w-2.5 h-2.5" />
+                                Report
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleBlockUser(
+                                    activeFriend.peerUid,
+                                    activeFriend.peerName,
+                                    activeFriend.friendshipId
+                                  )
+                                }
+                                className="text-[10px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-0.5 transition-colors"
+                              >
+                                <Ban className="w-2.5 h-2.5" />
+                                Block
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -1614,7 +1894,11 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder={t.sendMessagePlaceholder}
+                    placeholder={
+                      chatSuspended
+                        ? 'Chat communication blocked due to safety violation...'
+                        : t.sendMessagePlaceholder
+                    }
                     maxLength={500}
                     className="flex-1 px-3 py-2 rounded-lg bg-[#0E151D] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />

@@ -39,6 +39,11 @@ import { OfflineIndicator, PWAInstallButton, PWAStatusBanner } from './component
 import type { VideoPerkKey } from './components/VideoPerksModal';
 import { useLanguage } from './contexts/LanguageContext';
 import {
+  clearAllClubLegacyLocalStorage,
+  decryptLocalData,
+  isEncryptedPayload,
+} from './utils/cryptoVault';
+import {
   auth,
   completePendingRedirectSignIn,
   db,
@@ -316,38 +321,47 @@ function applyPassiveStaminaRegen(career: CareerState, nowMs = Date.now()): { ca
 
 const ONE_TIME_REFILL_KEY = 'club_legacy_test_refill_1';
 
-function loadSavedCareers(): CareerState[] {
+function hydrateParsedCareers(parsed: unknown): CareerState[] {
+  if (!Array.isArray(parsed)) return [];
+  const nowMs = Date.now();
+  const shouldRefillOnce = !window.localStorage.getItem(ONE_TIME_REFILL_KEY);
+  const loaded = parsed.map((c: CareerState) => {
+    if (shouldRefillOnce) {
+      return {
+        ...c,
+        lastStaminaRegenAt: new Date(nowMs).toISOString(),
+        clubs: c.clubs.map((cl) =>
+          cl.id === c.userClubId
+            ? {
+                ...cl,
+                squad: cl.squad.map((p) => ({ ...p, stamina: 100 })),
+              }
+            : cl
+        ),
+      };
+    }
+    return applyPassiveStaminaRegen(c, nowMs).career;
+  });
+  if (shouldRefillOnce) {
+    try {
+      window.localStorage.setItem(ONE_TIME_REFILL_KEY, 'done');
+    } catch {
+      // ignore
+    }
+  }
+  return loaded;
+}
+
+function loadSavedCareersSync(): { careers: CareerState[]; needsAsyncDecrypt: boolean } {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const nowMs = Date.now();
-    const shouldRefillOnce = !window.localStorage.getItem(ONE_TIME_REFILL_KEY);
-    const loaded = parsed.map((c: CareerState) => {
-      if (shouldRefillOnce) {
-        return {
-          ...c,
-          lastStaminaRegenAt: new Date(nowMs).toISOString(),
-          clubs: c.clubs.map((cl) =>
-            cl.id === c.userClubId
-              ? {
-                  ...cl,
-                  squad: cl.squad.map((p) => ({ ...p, stamina: 100 })),
-                }
-              : cl
-          ),
-        };
-      }
-      return applyPassiveStaminaRegen(c, nowMs).career;
-    });
-    if (shouldRefillOnce) {
-      window.localStorage.setItem(ONE_TIME_REFILL_KEY, 'done');
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
+    if (!raw) return { careers: [], needsAsyncDecrypt: false };
+    if (isEncryptedPayload(raw)) {
+      return { careers: [], needsAsyncDecrypt: true };
     }
-    return loaded;
+    return { careers: hydrateParsedCareers(JSON.parse(raw)), needsAsyncDecrypt: false };
   } catch {
-    return [];
+    return { careers: [], needsAsyncDecrypt: false };
   }
 }
 
@@ -510,11 +524,21 @@ export default function App() {
   const firebaseUserRef = React.useRef<User | null>(null);
   firebaseUserRef.current = firebaseUser;
 
-  const [savedCareers, setSavedCareers] = useState<CareerState[]>(() => loadSavedCareers());
-  const [activeCareerId, setActiveCareerId] = useState<string | null>(() => {
-    const initial = loadSavedCareers();
-    return initial[0]?.id ?? null;
-  });
+  const initialLoadRef = React.useRef<{ careers: CareerState[]; needsAsyncDecrypt: boolean } | null>(
+    null
+  );
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadSavedCareersSync();
+  }
+  const [savedCareers, setSavedCareers] = useState<CareerState[]>(
+    () => initialLoadRef.current?.careers ?? []
+  );
+  const [storageHydrated, setStorageHydrated] = useState<boolean>(
+    () => !initialLoadRef.current?.needsAsyncDecrypt
+  );
+  const [activeCareerId, setActiveCareerId] = useState<string | null>(
+    () => initialLoadRef.current?.careers[0]?.id ?? null
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (typeof window === 'undefined') return 'overview';
     const viewParam = new URLSearchParams(window.location.search).get('view');
@@ -631,8 +655,39 @@ export default function App() {
     [savedCareers, activeCareerId]
   );
 
-  // Debounced localStorage persistence with unload/visibility flush (zero per-second UI blocking)
-  useDebouncedCareerStorage(STORAGE_KEY, savedCareers, 800);
+  // Decrypt AES-256-GCM encrypted local career saves on startup before enabling persistence writes
+  useEffect(() => {
+    if (storageHydrated) return;
+    let active = true;
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      setStorageHydrated(true);
+      return;
+    }
+    void decryptLocalData(raw, 'career')
+      .then((plaintext) => {
+        if (!active) return;
+        if (plaintext) {
+          try {
+            const hydrated = hydrateParsedCareers(JSON.parse(plaintext));
+            setSavedCareers(hydrated);
+            setActiveCareerId((prev) => prev ?? hydrated[0]?.id ?? null);
+          } catch {
+            // Corrupt save ignored cleanly
+          }
+        }
+        setStorageHydrated(true);
+      })
+      .catch(() => {
+        if (active) setStorageHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [storageHydrated]);
+
+  // Debounced AES-256-GCM encrypted localStorage persistence with unload/visibility flush
+  useDebouncedCareerStorage(STORAGE_KEY, savedCareers, 800, storageHydrated);
 
   // Football Background Music Engine lifecycle (auto-unlock on first gesture, pause on hidden tab)
   useEffect(() => {
@@ -1363,24 +1418,19 @@ export default function App() {
     }
   };
 
-  const handleClearLocalSaves = () => {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage restrictions
-    }
+  const handleDataDeleted = () => {
+    clearAllClubLegacyLocalStorage();
     setSavedCareers([]);
     setActiveCareerId(null);
     setShowCreateClubScreen(true);
-    showToast('Local Saves Cleared', 'All locally stored careers on this device were removed.');
+    showToast(
+      'My Data Deleted',
+      'All your encrypted club saves and gameplay data were erased. Your login account stays active.'
+    );
   };
 
   const handleAccountDeleted = () => {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage restrictions
-    }
+    clearAllClubLegacyLocalStorage();
     setSavedCareers([]);
     setActiveCareerId(null);
     setGuestMode(false);
@@ -1390,7 +1440,10 @@ export default function App() {
     setSupportOpen(false);
     setPrivacyModalOpen(false);
     setVideoPerksOpen(false);
-    showToast('Account Deleted', 'Your Club Legacy account and profile data have been permanently deleted.');
+    showToast(
+      'Entire Account Deleted',
+      'Your Club Legacy account, login credentials, and all encrypted data have been permanently deleted.'
+    );
   };
 
   const handlePromptSignInFromGuest = () => {
@@ -4878,6 +4931,7 @@ export default function App() {
               onPolicyChanged={(policy: FriendRequestPolicy) =>
                 setSyncedAccount((prev) => (prev ? { ...prev, friendRequestPolicy: policy } : prev))
               }
+              onAccountTerminated={handleAccountDeleted}
             />
           )}
           {effectiveSupportAccount && supportOpen && (
@@ -4895,7 +4949,7 @@ export default function App() {
               isGuestMode={guestMode}
               onClose={() => setPrivacyModalOpen(false)}
               onAccountDeleted={handleAccountDeleted}
-              onClearLocalSaves={handleClearLocalSaves}
+              onDataDeleted={handleDataDeleted}
             />
           )}
         </Suspense>
@@ -5626,6 +5680,7 @@ export default function App() {
           }
           onRedeemReferralCode={handleRedeemReferralCode}
           onClaimReferralMilestone={handleClaimReferralMilestone}
+          onAccountTerminated={handleAccountDeleted}
         />
 
         {logoMakerOpen && (
@@ -5933,7 +5988,7 @@ export default function App() {
             isGuestMode={guestMode}
             onClose={() => setPrivacyModalOpen(false)}
             onAccountDeleted={handleAccountDeleted}
-            onClearLocalSaves={handleClearLocalSaves}
+            onDataDeleted={handleDataDeleted}
           />
         )}
         {tutorialOpen && !activeMatchFixture && (

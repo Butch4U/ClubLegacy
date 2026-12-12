@@ -11,16 +11,25 @@ import {
   User,
 } from 'firebase/auth';
 import {
+  collection,
   deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  clearAllClubLegacyLocalStorage,
+  encryptUserPrivateData,
+} from './utils/cryptoVault';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -151,6 +160,8 @@ export interface SyncedUserAccount {
   isAdmin: boolean;
   isPendingAdminVerification?: boolean;
   friendRequestPolicy: FriendRequestPolicy;
+  moderationStrikes: number;
+  chatSuspended: boolean;
 }
 
 function normalizeFriendPolicy(val: unknown): FriendRequestPolicy {
@@ -207,9 +218,21 @@ export async function ensureUserProfiles(
 
   let existingFriendCode = friendCode;
   let existingPolicy: FriendRequestPolicy = 'everyone';
+  let moderationStrikes = 0;
+  let chatSuspended = false;
 
-  // Data Minimization: store ONLY essential account sign-in fields on users/{uid}
-  // Never block sign-in if Firestore is temporarily offline or legacy doc differs
+  // Encrypt minimal private account vault using AES-256-GCM
+  let encryptedVault = '';
+  try {
+    encryptedVault = await encryptUserPrivateData(
+      uid,
+      JSON.stringify({ displayName, language: safeLanguage, provider })
+    );
+  } catch {
+    encryptedVault = '';
+  }
+
+  // Strict Data Minimization: store ONLY essential account fields on users/{uid}
   try {
     const snap = await getDoc(userDocRef);
     if (!snap.exists()) {
@@ -220,6 +243,9 @@ export async function ensureUserProfiles(
         friendCode,
         language: safeLanguage,
         provider,
+        ...(encryptedVault ? { encryptedVault } : {}),
+        moderationStrikes: 0,
+        chatSuspended: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -228,11 +254,18 @@ export async function ensureUserProfiles(
       if (typeof data.friendCode === 'string' && data.friendCode.length >= 6) {
         existingFriendCode = data.friendCode;
       }
+      if (typeof data.moderationStrikes === 'number' && data.moderationStrikes >= 0) {
+        moderationStrikes = data.moderationStrikes;
+      }
+      if (typeof data.chatSuspended === 'boolean') {
+        chatSuspended = data.chatSuspended;
+      }
       await updateDoc(userDocRef, {
         displayName,
         language: safeLanguage,
         email,
         provider,
+        ...(encryptedVault ? { encryptedVault } : {}),
         updatedAt: serverTimestamp(),
       });
     }
@@ -297,9 +330,87 @@ export async function ensureUserProfiles(
     isAdmin,
     isPendingAdminVerification,
     friendRequestPolicy: existingPolicy,
+    moderationStrikes,
+    chatSuspended,
   };
 }
 
+/**
+ * Helper that purges owner-owned social connections & blocks from Firestore.
+ */
+async function purgeUserSocialRecords(uid: string): Promise<void> {
+  try {
+    const [inSnap, outSnap, blockSnap] = await Promise.all([
+      getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', uid), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'friendRequests'), where('fromUid', '==', uid), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'userBlocks'), where('blockerUid', '==', uid), limit(100))).catch(() => null),
+    ]);
+
+    const removals: Promise<unknown>[] = [];
+    inSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
+    outSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
+    blockSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
+    await Promise.all(removals);
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+/**
+ * BUTTON 1: Delete My Data Only (keeps user login account intact so they can start fresh).
+ * Erases all encrypted local device saves & preferences, friend connections, blocks,
+ * resets public club stats, and wipes private encrypted vault data.
+ */
+export async function deleteCurrentUserDataOnly(
+  account: SyncedUserAccount | null
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Always wipe all encrypted local storage data first
+  clearAllClubLegacyLocalStorage();
+
+  if (!account || !auth.currentUser || auth.currentUser.uid !== account.uid) {
+    return { ok: true };
+  }
+
+  try {
+    await purgeUserSocialRecords(account.uid);
+
+    const resetTasks: Promise<unknown>[] = [
+      updateDoc(doc(db, 'publicProfiles', account.uid), {
+        clubName: 'Free Agent',
+        clubOvr: 70,
+        friendRequestPolicy: 'everyone',
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined),
+      updateDoc(doc(db, 'users', account.uid), {
+        encryptedVault: '',
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined),
+    ];
+
+    if (account.friendCode) {
+      resetTasks.push(
+        updateDoc(doc(db, 'friendCodes', account.friendCode), {
+          clubName: 'Free Agent',
+        }).catch(() => undefined)
+      );
+    }
+
+    await Promise.all(resetTasks);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not erase all cloud gameplay data right now. Local data has been wiped.',
+    };
+  }
+}
+
+/**
+ * BUTTON 2: Delete Entire Account (permanently deletes ALL data + Firebase Authentication credentials).
+ */
 export async function deleteCurrentUserAccountAndData(
   account: SyncedUserAccount
 ): Promise<{ ok: true } | { ok: false; requiresRecentLogin?: boolean; error: string }> {
@@ -308,7 +419,11 @@ export async function deleteCurrentUserAccountAndData(
     return { ok: false, error: 'You must be signed in to delete your account.' };
   }
 
-  // Delete owner-scoped Firestore profile records (best-effort if a doc does not exist)
+  // Wipe local encrypted storage & all social records
+  clearAllClubLegacyLocalStorage();
+  await purgeUserSocialRecords(account.uid);
+
+  // Delete owner-scoped Firestore profile records
   const deletions: Promise<unknown>[] = [
     deleteDoc(doc(db, 'users', account.uid)).catch(() => undefined),
     deleteDoc(doc(db, 'publicProfiles', account.uid)).catch(() => undefined),
@@ -328,7 +443,7 @@ export async function deleteCurrentUserAccountAndData(
         ok: false,
         requiresRecentLogin: true,
         error:
-          'For security, Firebase requires a fresh sign-in before deleting your login credentials. Your profile data has been removed—please sign out, sign back in, and confirm deletion once more.',
+          'For security, Firebase requires a fresh sign-in before deleting your login credentials. Your profile and game data have been removed—please sign out, sign back in, and confirm deletion once more.',
       };
     }
     return {

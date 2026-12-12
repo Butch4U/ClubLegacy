@@ -169,6 +169,7 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 
 const supportChatLimiter = createRateLimiter(20, 60_000);
 const supportEscalateLimiter = createRateLimiter(5, 10 * 60_000);
+const safetyReportLimiter = createRateLimiter(15, 10 * 60_000);
 const billingLimiter = createRateLimiter(20, 60_000);
 const adsLimiter = createRateLimiter(60, 60_000);
 
@@ -945,8 +946,8 @@ Game knowledge you must use accurately:
 - Club Campus & Finance: 8 interactive buildings (Stadium, Training Pitch, Youth Academy, Medical Wing, Parking, Food Court, Merch Store, and Club Museum), timed upgrades, individual 100% building maintenance via Cash or Video, customizable ticket prices (€15–€75 standard, or up to €105 with a Top-10 GOAT Stadium Sponsor), and tiered club sponsors.
 - LiveOps & Store: Events rotate every 14 days, themed 6-card collection packs rotate every 2 months, and optional Cash, Boost, Scout, and €2.00 Kit Studio Add-on packs support official PayPal Checkout and Google Play Billing.
 - Regional Matchmaking & Video Cap: Matches kick off between 06:00 and 23:00 local time. Global sponsor video limit is 30 videos per day, resetting automatically at midnight (00:00).
-- Social, Safety & Auth: Players can sign in with Google/Gmail, Google Play Games, or Email/Password, or test the game locally in Guest Mode (chat & friends locked until registration). Signed-in players have Friend Codes, Invite-a-Friend rewards, friend-request privacy settings (Everyone / Contacts Only / No One), bidirectional User Blocking, and Chat Moderation (illegal content blocked with warnings + optional profanity filter toggle).
-- Privacy & Account Deletion: Sign-in details are used strictly for account authentication and never shared with other players. Users can read our Privacy Policy at /privacy-policy.html and delete their account & personal data directly inside the app via Privacy & Data or by emailing ${SUPPORT_RECIPIENT_EMAIL}.
+- Social, Safety & Auth: Players can sign in with Google/Gmail, Google Play Games, or Email/Password, or test locally in Guest Mode (chat & friends locked until registration). Signed-in players have Friend Codes, Invite-a-Friend rewards, friend-request privacy settings (Everyone / Contacts Only / No One), separate Report and Block buttons in chat, and AES-256-GCM encrypted messages. Friendly football banter is allowed, while offering sexual services, drugs, narcotics, weapons, scams, or other illegal activity immediately blocks the sender's chat communication and permanently deletes the account on repeat violations.
+- Privacy, Encryption & Deletion: Strict data minimization — we collect only essential login credentials and encrypt user saves, private vaults, and direct chats with AES-256-GCM. Inside Privacy & Data, players have two separate buttons: "Delete My Data" (erases gameplay/social data while keeping login) and "Delete Entire Account" (permanently deletes everything including login), or they can email ${SUPPORT_RECIPIENT_EMAIL}. Read our Privacy Policy at /privacy-policy.html.
 - Video Perks: Players can watch short sponsor videos (within the 30/day cap) for Campus Upgrades/Repair, Collection Packs, Instant Physio Heal, 2x Training XP, +35% Academy Boost, Morale Pep Talk, Free Prodigy Scout, +€650K cash, +3 Boost Shots, or +5% Squad Stamina.
 - Issue Escalation: Whenever the player describes a bug, login/account error, broken UI, lost progress, payment/reward issue, or explicitly asks to contact the developer/support team, set shouldEscalate = true and reassure them they can send the structured report directly to the developer (${SUPPORT_RECIPIENT_EMAIL}).
 Player club context: ${contextClub}. Keep replies friendly, accurate, and concise (2-5 sentences).`;
@@ -1075,6 +1076,141 @@ app.post('/api/support/escalate', supportEscalateLimiter, async (req, res) => {
   } catch (err) {
     console.error('Support escalate error:', err);
     res.status(500).json({ error: 'Could not process support escalation.' });
+  }
+});
+
+// Safety Moderation & User Report Email Notification Endpoint
+// Sends immediate structured alerts to devilz4thewin@gmail.com listing every step taken
+app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
+  try {
+    const allowedIncidentTypes = ['user_report', 'auto_illegal_block', 'repeat_offense_termination'];
+    const rawIncidentType = typeof req.body?.incidentType === 'string' ? req.body.incidentType : '';
+    const incidentType = allowedIncidentTypes.includes(rawIncidentType) ? rawIncidentType : '';
+
+    const category =
+      typeof req.body?.category === 'string'
+        ? req.body.category.replace(/[\r\n]+/g, ' ').trim().slice(0, 80)
+        : '';
+    const reporterUid =
+      typeof req.body?.reporterUid === 'string'
+        ? req.body.reporterUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+        : '';
+    const reporterName =
+      typeof req.body?.reporterName === 'string'
+        ? req.body.reporterName.replace(/[\r\n]+/g, ' ').trim().slice(0, 80)
+        : 'Manager';
+    const offenderUid =
+      typeof req.body?.offenderUid === 'string'
+        ? req.body.offenderUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+        : '';
+    const offenderName =
+      typeof req.body?.offenderName === 'string'
+        ? req.body.offenderName.replace(/[\r\n]+/g, ' ').trim().slice(0, 80)
+        : 'Unknown';
+    const chatId =
+      typeof req.body?.chatId === 'string'
+        ? req.body.chatId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+        : 'n/a';
+    const details =
+      typeof req.body?.details === 'string' ? req.body.details.trim().slice(0, 1500) : '';
+    const strikeCount =
+      typeof req.body?.strikeCount === 'number' && Number.isFinite(req.body.strikeCount)
+        ? Math.max(0, Math.min(10, Math.round(req.body.strikeCount)))
+        : undefined;
+    const stepsTaken: string[] = Array.isArray(req.body?.stepsTaken)
+      ? req.body.stepsTaken
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .slice(0, 12)
+          .map((s: string) => s.replace(/[\r\n]+/g, ' ').trim().slice(0, 300))
+      : [];
+
+    if (!incidentType || !category || !offenderUid || details.length < 3) {
+      res.status(400).json({ error: 'Invalid safety report payload.' });
+      return;
+    }
+
+    const incidentId = `SAF-${Date.now().toString(36).toUpperCase()}-${crypto
+      .randomBytes(3)
+      .toString('hex')
+      .toUpperCase()}`;
+
+    const severityTag =
+      incidentType === 'repeat_offense_termination'
+        ? 'REPEAT VIOLATION — ACCOUNT DELETED'
+        : incidentType === 'auto_illegal_block'
+        ? 'AUTO-BLOCKED ILLEGAL CONTENT'
+        : 'USER SAFETY REPORT';
+
+    const emailSubject = `[Club Legacy Safety · ${severityTag}] ${category} (${incidentId})`;
+    const formattedSteps =
+      stepsTaken.length > 0
+        ? stepsTaken.map((step, idx) => `  ${idx + 1}. ${step}`).join('\n')
+        : '  1. Incident logged and archived for developer review.';
+
+    const emailBody = [
+      `Club Legacy — Automated Safety & Moderation Alert`,
+      `=================================================`,
+      `Incident ID:     ${incidentId}`,
+      `Incident Type:   ${severityTag}`,
+      `Category:        ${category}`,
+      `Timestamp (UTC): ${new Date().toISOString()}`,
+      strikeCount !== undefined ? `Strike Count:    ${strikeCount}/2` : '',
+      ``,
+      `Parties:`,
+      `- Reported / Offending User: ${offenderName} (UID: ${offenderUid})`,
+      `- Reported By:               ${reporterName} (UID: ${reporterUid || 'system'})`,
+      `- Chat Room ID:              ${chatId}`,
+      ``,
+      `Incident Details:`,
+      details,
+      ``,
+      `Automated Steps Already Taken:`,
+      formattedSteps,
+      ``,
+      `Next Steps:`,
+      `If additional manual intervention (such as permanent ban, appeal review, or legal preservation) is needed, reply directly to this alert or review the "safetyReports" collection in Firebase Firestore.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    let deliveryStatus: 'emailed' | 'logged' = 'logged';
+    const smtpHost = process.env.SMTP_HOST;
+    const smtpPort = Number(process.env.SMTP_PORT || 587);
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || smtpUser,
+          to: SUPPORT_RECIPIENT_EMAIL,
+          subject: emailSubject,
+          text: emailBody,
+        });
+        deliveryStatus = 'emailed';
+      } catch (mailErr) {
+        console.error('Safety alert SMTP failed (persisted in Firestore + server log):', mailErr);
+      }
+    }
+
+    console.info(`[SAFETY ALERT ${incidentId}] ${severityTag} | ${category} | delivery=${deliveryStatus}`);
+
+    res.json({
+      ok: true,
+      incidentId,
+      recipient: SUPPORT_RECIPIENT_EMAIL,
+      deliveryStatus,
+      stepsTakenCount: stepsTaken.length,
+    });
+  } catch (err) {
+    console.error('Safety report error:', err);
+    res.status(500).json({ error: 'Could not process safety report.' });
   }
 });
 

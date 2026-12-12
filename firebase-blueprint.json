@@ -11,6 +11,9 @@
         "friendCode": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
         "language": { "type": "string", "minLength": 2, "maxLength": 12 },
         "provider": { "type": "string", "enum": ["google", "google_play", "email"] },
+        "encryptedVault": { "type": "string", "maxLength": 2400 },
+        "moderationStrikes": { "type": "number" },
+        "chatSuspended": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -99,15 +102,37 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Immutable real-time chat message between two accepted friends.",
+      "description": "Immutable AES-256-GCM encrypted real-time chat message between two accepted friends.",
       "type": "object",
       "properties": {
         "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2400 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderUid", "senderName", "text", "createdAt"]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "User-submitted or automated chat safety incident report audited by developer (devilz4thewin@gmail.com).",
+      "type": "object",
+      "properties": {
+        "incidentType": { "type": "string", "enum": ["user_report", "auto_illegal_block", "repeat_offense_termination"] },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "offenderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "offenderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "details": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "stepsTakenSummary": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved"] },
+        "recipientEmail": { "type": "string", "maxLength": 120 },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["incidentType", "reporterUid", "reporterName", "offenderUid", "offenderName", "chatId", "category", "details", "stepsTakenSummary", "status", "recipientEmail", "createdAt", "updatedAt"]
     },
     "SupportTicket": {
       "title": "SupportTicket",
@@ -375,6 +400,10 @@
     "/referrals/{referredUid}": {
       "schema": { "$ref": "#/entities/Referral" },
       "description": "Friend invite referral links and non-PII club milestone progress for inviter rewards and Social Achievements."
+    },
+    "/safetyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "Immutable user safety reports and automated illegal-content enforcement logs audited by devilz4thewin@gmail.com."
     }
   }
 }
