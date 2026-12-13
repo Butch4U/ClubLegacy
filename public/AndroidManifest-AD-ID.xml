@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Club Legacy — Android 13+ (API 33+) Advertising ID & AdMob Manifest Snippet
+  Include this permission inside app/src/main/AndroidManifest.xml when building
+  club.legacy1.aab via Bubblewrap / PWABuilder / Android Studio so Google Play
+  accepts the Advertising ID declaration cleanly.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="club.legacy1.aab">
+
+    <!-- Required for Google Play Android 13+ (API 33+) Advertising ID declaration -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+
+    <!-- Ensure device GPS/location permissions are NOT requested -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <!--
+          Optional: When bundling native Google Mobile Ads SDK in the Android wrapper,
+          uncomment and set your AdMob Application ID (ca-app-pub-6347791058416680~XXXXXXXXXX):
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-6347791058416680~YOUR_ADMOB_APP_ID" />
+        -->
+    </application>
+</manifest>

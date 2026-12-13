@@ -137,20 +137,106 @@ function sanitizeFormation(f: Formation | undefined): Formation {
   return f && VALID_FORMATIONS.includes(f) ? f : '4-3-3';
 }
 
-export async function syncClubToOnlineDivision(
-  user: User,
-  club: Club,
-  managerName: string,
+export function computeOnlineChampionsMeta(
   regionId: RegionalZoneId,
+  clubOvr: number,
   nowMs = Date.now(),
   options?: {
     onlineLeagueKey?: OnlineLeagueKey;
     pool?: 'standard' | 'pro';
     skillBracketId?: string;
   }
+): OnlineDivisionMeta {
+  const d = new Date(nowMs);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const monthKey = `${year}-${month}`;
+
+  const clampedOvr = Math.max(50, Math.min(99, Math.round(clubOvr)));
+  const bandFloor = Math.max(50, Math.min(90, Math.floor(clampedOvr / 10) * 10));
+  const ovrMin = bandFloor;
+  const ovrMax = Math.min(100, bandFloor + 10);
+
+  const onlineLeagueKey: OnlineLeagueKey = options?.onlineLeagueKey ?? 'premier_league';
+  const pool: 'standard' | 'pro' = options?.pool ?? 'standard';
+  const poolCode = pool === 'standard' ? 'std' : 'pro';
+  const skillBracketId = (options?.skillBracketId ?? 'sk2').replace(/[^a-z0-9]/gi, '').slice(0, 6) || 'sk2';
+
+  const zone = getRegionalZone(regionId);
+  const divisionId = `${year}_${month}_${regionId}_cl_${poolCode}_${skillBracketId}_o${ovrMin}`;
+  const title = `Online Champions League · ${zone.serverCode} · OVR ${ovrMin}–${ovrMax}`;
+
+  return {
+    divisionId,
+    monthKey,
+    regionId,
+    onlineLeagueKey,
+    pool,
+    skillBracketId,
+    ovrMin,
+    ovrMax,
+    title: title.slice(0, 100),
+  };
+}
+
+export function computeOnlineCupMeta(
+  regionId: RegionalZoneId,
+  clubOvr: number,
+  nowMs = Date.now(),
+  options?: {
+    onlineLeagueKey?: OnlineLeagueKey;
+    pool?: 'standard' | 'pro';
+    skillBracketId?: string;
+  }
+): OnlineDivisionMeta {
+  const d = new Date(nowMs);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const monthKey = `${year}-${month}`;
+
+  const clampedOvr = Math.max(50, Math.min(99, Math.round(clubOvr)));
+  const bandFloor = Math.max(50, Math.min(90, Math.floor(clampedOvr / 10) * 10));
+  const ovrMin = bandFloor;
+  const ovrMax = Math.min(100, bandFloor + 10);
+
+  const onlineLeagueKey: OnlineLeagueKey = options?.onlineLeagueKey ?? 'premier_league';
+  const leagueMeta = LEAGUE_SHORT_CODE[onlineLeagueKey] ?? LEAGUE_SHORT_CODE.premier_league;
+  const pool: 'standard' | 'pro' = options?.pool ?? 'standard';
+  const poolCode = pool === 'standard' ? 'std' : 'pro';
+  const skillBracketId = (options?.skillBracketId ?? 'sk2').replace(/[^a-z0-9]/gi, '').slice(0, 6) || 'sk2';
+
+  const divisionId = `${year}_${month}_${regionId}_cup_${leagueMeta.code}_${poolCode}_o${ovrMin}`;
+  const title = `Online National Cup · ${leagueMeta.title} · OVR ${ovrMin}–${ovrMax}`;
+
+  return {
+    divisionId,
+    monthKey,
+    regionId,
+    onlineLeagueKey,
+    pool,
+    skillBracketId,
+    ovrMin,
+    ovrMax,
+    title: title.slice(0, 100),
+  };
+}
+
+async function syncClubToResolvedDivisionMeta(
+  user: User,
+  club: Club,
+  managerName: string,
+  meta: OnlineDivisionMeta,
+  statsOverride?: {
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    goalsFor: number;
+    goalsAgainst: number;
+    points: number;
+  }
 ): Promise<OnlineDivisionMeta> {
   const clubOvr = Math.max(40, Math.min(100, Math.round(getClubAverageRating(club))));
-  const meta = computeOnlineDivisionMeta(regionId, clubOvr, nowMs, options);
   const divisionRef = doc(db, 'onlineDivisions', meta.divisionId);
   const entryRef = doc(db, 'onlineDivisions', meta.divisionId, 'entries', user.uid);
 
@@ -175,6 +261,14 @@ export async function syncClubToOnlineDivision(
   }
 
   // Step 2: Create or update the user's own entry doc (grants membership for live division listeners)
+  const playedVal = statsOverride ? statsOverride.played : club.played || 0;
+  const wonVal = statsOverride ? statsOverride.won : club.won || 0;
+  const drawnVal = statsOverride ? statsOverride.drawn : club.drawn || 0;
+  const lostVal = statsOverride ? statsOverride.lost : club.lost || 0;
+  const gfVal = statsOverride ? statsOverride.goalsFor : club.goalsFor || 0;
+  const gaVal = statsOverride ? statsOverride.goalsAgainst : club.goalsAgainst || 0;
+  const ptsVal = statsOverride ? statsOverride.points : club.points || 0;
+
   const payload = {
     managerName: (managerName || user.displayName || 'Manager').slice(0, 80),
     clubName: (club.name || 'Club Legacy FC').slice(0, 80),
@@ -183,13 +277,13 @@ export async function syncClubToOnlineDivision(
     secondaryColor: sanitizeColor(club.crest?.secondaryColor, '#FF2800'),
     formation: sanitizeFormation(club.tactics?.formation),
     clubOvr,
-    played: Math.max(0, Math.min(40, Math.round(club.played || 0))),
-    won: Math.max(0, Math.min(40, Math.round(club.won || 0))),
-    drawn: Math.max(0, Math.min(40, Math.round(club.drawn || 0))),
-    lost: Math.max(0, Math.min(40, Math.round(club.lost || 0))),
-    goalsFor: Math.max(0, Math.min(300, Math.round(club.goalsFor || 0))),
-    goalsAgainst: Math.max(0, Math.min(300, Math.round(club.goalsAgainst || 0))),
-    points: Math.max(0, Math.min(120, Math.round(club.points || 0))),
+    played: Math.max(0, Math.min(40, Math.round(playedVal))),
+    won: Math.max(0, Math.min(40, Math.round(wonVal))),
+    drawn: Math.max(0, Math.min(40, Math.round(drawnVal))),
+    lost: Math.max(0, Math.min(40, Math.round(lostVal))),
+    goalsFor: Math.max(0, Math.min(300, Math.round(gfVal))),
+    goalsAgainst: Math.max(0, Math.min(300, Math.round(gaVal))),
+    points: Math.max(0, Math.min(120, Math.round(ptsVal))),
     regionId: meta.regionId,
     updatedAt: serverTimestamp(),
   };
@@ -215,6 +309,75 @@ export async function syncClubToOnlineDivision(
   }
 
   return meta;
+}
+
+export async function syncClubToOnlineDivision(
+  user: User,
+  club: Club,
+  managerName: string,
+  regionId: RegionalZoneId,
+  nowMs = Date.now(),
+  options?: {
+    onlineLeagueKey?: OnlineLeagueKey;
+    pool?: 'standard' | 'pro';
+    skillBracketId?: string;
+  }
+): Promise<OnlineDivisionMeta> {
+  const clubOvr = Math.max(40, Math.min(100, Math.round(getClubAverageRating(club))));
+  const meta = computeOnlineDivisionMeta(regionId, clubOvr, nowMs, options);
+  return syncClubToResolvedDivisionMeta(user, club, managerName, meta);
+}
+
+export async function syncClubToOnlineChampionsDivision(
+  user: User,
+  club: Club,
+  managerName: string,
+  regionId: RegionalZoneId,
+  nowMs = Date.now(),
+  options?: {
+    onlineLeagueKey?: OnlineLeagueKey;
+    pool?: 'standard' | 'pro';
+    skillBracketId?: string;
+  },
+  statsOverride?: {
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    goalsFor: number;
+    goalsAgainst: number;
+    points: number;
+  }
+): Promise<OnlineDivisionMeta> {
+  const clubOvr = Math.max(40, Math.min(100, Math.round(getClubAverageRating(club))));
+  const meta = computeOnlineChampionsMeta(regionId, clubOvr, nowMs, options);
+  return syncClubToResolvedDivisionMeta(user, club, managerName, meta, statsOverride);
+}
+
+export async function syncClubToOnlineCupDivision(
+  user: User,
+  club: Club,
+  managerName: string,
+  regionId: RegionalZoneId,
+  nowMs = Date.now(),
+  options?: {
+    onlineLeagueKey?: OnlineLeagueKey;
+    pool?: 'standard' | 'pro';
+    skillBracketId?: string;
+  },
+  statsOverride?: {
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    goalsFor: number;
+    goalsAgainst: number;
+    points: number;
+  }
+): Promise<OnlineDivisionMeta> {
+  const clubOvr = Math.max(40, Math.min(100, Math.round(getClubAverageRating(club))));
+  const meta = computeOnlineCupMeta(regionId, clubOvr, nowMs, options);
+  return syncClubToResolvedDivisionMeta(user, club, managerName, meta, statsOverride);
 }
 
 export function subscribeToOnlineDivision(

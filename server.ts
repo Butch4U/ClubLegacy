@@ -430,18 +430,60 @@ app.get('/workbox-:hash.js', (req, res, next) => {
   res.sendFile(filePath);
 });
 
+// Downloadable Google Play Store 30-Language Translation CSV
+app.get('/Club-Legacy-Play-Store-Translations.csv', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'Club-Legacy-Play-Store-Translations.csv'),
+    path.resolve(process.cwd(), 'public', 'Club-Legacy-Play-Store-Translations.csv'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Translation CSV not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="Club-Legacy-Play-Store-Translations.csv"'
+  );
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+// Downloadable Android 13+ AD_ID Permission Manifest Snippet
+app.get('/AndroidManifest-AD-ID.xml', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'AndroidManifest-AD-ID.xml'),
+    path.resolve(process.cwd(), 'public', 'AndroidManifest-AD-ID.xml'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Android manifest snippet not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
 // Dynamic Android Digital Asset Links for Google Play Trusted Web Activity (TWA)
+const DEFAULT_ANDROID_PACKAGE_NAME = 'club.legacy1.aab';
+const DEFAULT_ANDROID_SHA256_FINGERPRINT =
+  '64:24:56:17:F2:EC:C9:52:24:2B:B9:27:0C:44:7B:C8:CF:6F:BA:0A:11:78:FA:3E:D5:0C:F9:F9:D2:30:85:66';
+
 app.get('/.well-known/assetlinks.json', (_req, res) => {
+  const envPkg = (process.env.ANDROID_PACKAGE_NAME || '').trim();
   const packageName =
-    (process.env.ANDROID_PACKAGE_NAME || 'com.clublegacy.manager').trim() ||
-    'com.clublegacy.manager';
-  const rawFingerprints = (process.env.ANDROID_SHA256_FINGERPRINT || '').trim();
+    envPkg && envPkg !== 'com.clublegacy.manager' && !envPkg.includes('REPLACE_WITH')
+      ? envPkg
+      : DEFAULT_ANDROID_PACKAGE_NAME;
+  const envFp = (process.env.ANDROID_SHA256_FINGERPRINT || '').trim();
+  const rawFingerprints =
+    envFp && !envFp.includes('REPLACE_WITH') ? envFp : DEFAULT_ANDROID_SHA256_FINGERPRINT;
   const fingerprints = rawFingerprints
-    ? rawFingerprints
-        .split(',')
-        .map((fp) => fp.trim())
-        .filter(Boolean)
-    : ['REPLACE_WITH_GOOGLE_PLAY_APP_SIGNING_SHA256_FINGERPRINT'];
+    .split(',')
+    .map((fp) => fp.trim())
+    .filter(Boolean);
 
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'public, max-age=300');
@@ -463,9 +505,14 @@ const APP_ADS_TXT_CONTENT =
 
 app.get(['/app-ads.txt', '/ads.txt'], (req, res) => {
   const fileName = req.path === '/ads.txt' ? 'ads.txt' : 'app-ads.txt';
+  const rootPath = path.resolve(process.cwd(), fileName);
   const distPath = path.resolve(process.cwd(), 'dist', fileName);
   const publicPath = path.resolve(process.cwd(), 'public', fileName);
-  const filePath = fs.existsSync(distPath) ? distPath : publicPath;
+  const filePath = fs.existsSync(distPath)
+    ? distPath
+    : fs.existsSync(publicPath)
+    ? publicPath
+    : rootPath;
 
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -479,14 +526,22 @@ app.get(['/app-ads.txt', '/ads.txt'], (req, res) => {
 // Read-only Google Play & LiveOps Launch Readiness status (never returns any secrets)
 app.get('/api/launch/status', (_req, res) => {
   const packageName =
-    (process.env.ANDROID_PACKAGE_NAME || process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.clublegacy.manager').trim();
+    (
+      process.env.ANDROID_PACKAGE_NAME ||
+      process.env.GOOGLE_PLAY_PACKAGE_NAME ||
+      DEFAULT_ANDROID_PACKAGE_NAME
+    ).trim();
+  const activeFingerprint = (
+    process.env.ANDROID_SHA256_FINGERPRINT || DEFAULT_ANDROID_SHA256_FINGERPRINT
+  ).trim();
   const hasRealFingerprint = Boolean(
-    process.env.ANDROID_SHA256_FINGERPRINT &&
-      !process.env.ANDROID_SHA256_FINGERPRINT.includes('REPLACE_WITH')
+    activeFingerprint && !activeFingerprint.includes('REPLACE_WITH')
   );
   const googlePlayBillingLive = Boolean(
     process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON &&
-      (process.env.GOOGLE_PLAY_PACKAGE_NAME || process.env.ANDROID_PACKAGE_NAME)
+      (process.env.GOOGLE_PLAY_PACKAGE_NAME ||
+        process.env.ANDROID_PACKAGE_NAME ||
+        DEFAULT_ANDROID_PACKAGE_NAME)
   );
   const smtpConfigured = Boolean(
     process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
@@ -767,7 +822,9 @@ app.post('/api/billing/verify-google-play', billingLimiter, async (req, res) => 
 
     const serviceAccountJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
     const packageName =
-      process.env.GOOGLE_PLAY_PACKAGE_NAME || process.env.ANDROID_PACKAGE_NAME || 'com.clublegacy.manager';
+      process.env.GOOGLE_PLAY_PACKAGE_NAME ||
+      process.env.ANDROID_PACKAGE_NAME ||
+      DEFAULT_ANDROID_PACKAGE_NAME;
 
     if (!serviceAccountJson) {
       res.status(503).json({
@@ -969,11 +1026,11 @@ Game knowledge you must use accurately:
 - Squad Tactics & Coach Advisor: Managers can adjust formations, mentality, passing, pressing, tempo, and line instructions — or tap "Suggest Team Settings" on the Squad screen for tailored tactical recommendations.
 - Stamina regenerates passively (+5%/hr, +25% over 5 hours) plus Medical Wing recovery after matches and Boost Shots / Video Perks.
 - Live Match bonuses: Manager attending live on the touchline (+6% possession), Home stadium crowd (+4% to +9% possession & win-chance boost depending on attendance and stadium level), Pre-match Tactical Video (+5% possession), plus optional Opponent Scout tactical edge.
-- Transfers & Auctions: 100% of auction transfer proceeds go directly to the selling club. Live 4-minute auctions follow real auction rules: escrowed bidding power, minimum bid increments, and a 10-second anti-sniping soft-close extension whenever a new bid arrives in the final 10 seconds. Look for red PRODIGY tags for high-potential young stars.
+- Transfers & Auctions: 100% of auction transfer proceeds go directly to the selling club. Players over age 31 (age 32) retire at season end and cannot be sold on transfers, but managers can use the Retire Early button mid-season to unlock the Graceful Farewell achievement. Live 4-minute auctions follow real auction rules: escrowed bidding power, minimum bid increments, and a 10-second anti-sniping soft-close extension whenever a new bid arrives in the final 10 seconds. Look for red PRODIGY tags for high-potential young stars.
 - Club Identity (Badge & Kits): Managers customize their permanent club badge via the "Club Badge" button on the Hub (Badge Designer with shapes, patterns, emblems, colors, monogram, and free/video-unlocked Badge Fonts). Your club badge never changes with kits. Players can separately customize Home, Away, and 3rd Kits via the "3 Kits" button. Always call it "badge" (never "crest") and high-potential young stars "Prodigies" (never "wonderkids").
-- Club Campus & Finance: 8 interactive buildings (Stadium, Training Pitch, Youth Academy, Medical Wing, Parking, Food Court, Merch Store, and Club Museum), timed upgrades, individual 100% building maintenance via Cash or Video, customizable ticket prices (€15–€75 standard, or up to €105 with a Top-10 GOAT Stadium Sponsor), and tiered club sponsors.
+- Club Campus & Finance: 8 interactive buildings (Stadium, Training Pitch, Youth Academy, Medical Wing, Parking, Food Court, Merch Store, and Club Museum) upgradeable up to Level 20, timed upgrades, individual 100% building maintenance via Cash or Video, customizable ticket prices (€15–€75 standard, or up to €105 with a Top-10 GOAT Stadium Sponsor), boosted daily club commercial income, and tiered club sponsors.
 - LiveOps & Store: Events rotate every 14 days, themed 6-card collection packs rotate every 2 months, and optional Cash, Boost, Scout, and €2.00 Kit Studio Add-on packs support official PayPal Checkout and Google Play Billing.
-- Regional Matchmaking & Video Cap: Matches kick off between 06:00 and 23:00 local time. Global sponsor video limit is 30 videos per day, resetting automatically at midnight (00:00).
+- Team Location & Leagues: Players choose their team's country/location directly under their team name (device GPS location is never used), which places them immediately into their national and live online league upon registration. Global sponsor video limit is 30 videos per day, resetting automatically at midnight (00:00).
 - Social, Safety & Auth: Players can sign in with Google/Gmail, Google Play Games, or Email/Password, or test locally in Guest Mode (chat & friends locked until registration). Signed-in players have Friend Codes, Invite-a-Friend rewards, friend-request privacy settings (Everyone / Contacts Only / No One), separate Report and Block buttons in chat, and AES-256-GCM encrypted messages. Friendly football banter is allowed, while offering sexual services, drugs, narcotics, weapons, scams, or other illegal activity immediately blocks the sender's chat communication and permanently deletes the account on repeat violations.
 - Privacy, Encryption & Deletion: Strict data minimization — we collect only essential login credentials and encrypt user saves, private vaults, and direct chats with AES-256-GCM. Inside Privacy & Data, players have two separate buttons: "Delete My Data" (erases gameplay/social data while keeping login) and "Delete Entire Account" (permanently deletes everything including login), or they can email ${SUPPORT_RECIPIENT_EMAIL}. Read our Privacy Policy at /privacy-policy.html.
 - Video Perks: Players can watch short sponsor videos (within the 30/day cap) for Campus Upgrades/Repair, Collection Packs, Instant Physio Heal, 2x Training XP, +35% Academy Boost, Morale Pep Talk, Free Prodigy Scout, +€650K cash, +3 Boost Shots, or +5% Squad Stamina.

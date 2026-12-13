@@ -295,7 +295,7 @@ export function censorProfanityText(text: string): string {
  */
 export function moderateChatMessage(
   rawText: string,
-  options: { profanityFilterEnabled: boolean }
+  options: { profanityFilterEnabled: boolean } = { profanityFilterEnabled: false }
 ): ChatModerationResult {
   const trimmed = rawText.trim();
   if (!trimmed) {

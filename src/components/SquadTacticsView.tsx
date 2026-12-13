@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { FORMATION_SLOTS, formatMoney } from '../data/assets';
+import { MAX_SELLABLE_AGE, RETIRE_AGE } from '../data/campusConfig';
 import {
   getPlayerShirtNumber,
   getStaminaDotColor,
@@ -53,6 +54,7 @@ interface SquadTacticsViewProps {
   onSwapPlayers: (playerIdA: string, playerIdB: string) => void;
   onAutoPick: () => void;
   onSellPlayer: (playerId: string) => void;
+  onRetirePlayerEarly: (playerId: string) => void;
   onOpenSponsorVideo: () => void;
   onOpenBoostShots: (playerId?: string) => void;
 }
@@ -106,12 +108,14 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
   onSwapPlayers,
   onAutoPick,
   onSellPlayer,
+  onRetirePlayerEarly,
   onOpenSponsorVideo,
   onOpenBoostShots,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
   const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
+  const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [strategyTab, setStrategyTab] = useState<Mentality>(club.tactics.mentality);
   const [activeSuggestion, setActiveSuggestion] = useState<TacticalSuggestion | null>(null);
   const [appliedSuggestionNote, setAppliedSuggestionNote] = useState(false);
@@ -1247,7 +1251,9 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                 const inXI = club.startingIds.includes(p.id);
                 const onBench = club.benchIds.includes(p.id);
                 const isSelected = selectedId === p.id;
-                const canSell = club.squad.length > 14;
+                const isRetiringAge = p.age >= RETIRE_AGE;
+                const canSell = club.squad.length > 14 && p.age <= MAX_SELLABLE_AGE;
+                const canRetireEarly = club.squad.length > 14 && isRetiringAge;
                 const profile = getPlayerScoutProfile(p);
                 const shirtNum = getPlayerShirtNumber(p, playerIndexMap.get(p.id) ?? 0);
                 const dotColor = getStaminaDotColor(p.stamina);
@@ -1267,7 +1273,7 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-3">
-                      <div className="font-medium text-white flex items-center gap-1.5">
+                      <div className="font-medium text-white flex items-center gap-1.5 flex-wrap">
                         <span>{p.name}</span>
                         {(p.matchBoost ?? 0) > 0 && (
                           <span className="text-xs font-mono text-emerald-400">
@@ -1275,6 +1281,11 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                           </span>
                         )}
                         {p.isWonderkid && <SpecialPlayerTag label="PRODIGY" />}
+                        {isRetiringAge && (
+                          <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/45 text-amber-300">
+                            RETIRING AT SEASON END
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-400">
                         {p.nationality} · Form {p.form.toFixed(1)} · PAC {profile.skills.pace} · SHO {profile.skills.shooting} · PAS {profile.skills.passing}
@@ -1283,8 +1294,10 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                     <td className="py-3 px-2 text-center font-mono text-xs text-slate-300">
                       {profile.preferredFoot}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-slate-300 tabular-nums">
-                      {p.age}
+                    <td className="py-3 px-3 text-right font-mono tabular-nums">
+                      <span className={isRetiringAge ? 'text-amber-300 font-bold' : 'text-slate-300'}>
+                        {p.age}
+                      </span>
                     </td>
                     <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                       <span className="font-semibold text-white">{p.rating}</span>
@@ -1319,7 +1332,11 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                       {p.goals} / {p.assists}
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-slate-200 tabular-nums">
-                      {formatMoney(p.value)}
+                      {isRetiringAge ? (
+                        <span className="text-xs text-amber-300/80">Not for Sale</span>
+                      ) : (
+                        formatMoney(p.value)
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -1345,6 +1362,41 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                           {isSelected ? 'Cancel' : 'Swap'}
                         </button>
 
+                        {canRetireEarly &&
+                          (confirmRetireId === p.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRetirePlayerEarly(p.id);
+                                  setConfirmRetireId(null);
+                                }}
+                                className="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
+                              >
+                                Confirm Retire
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRetireId(null)}
+                                className="px-2 py-1.5 text-xs rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+                              >
+                                Keep
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmSellId(null);
+                                setConfirmRetireId(p.id);
+                              }}
+                              title="Retire this 32-year-old player mid-season for a Farewell Bonus & Early Retirement achievement"
+                              className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500 hover:text-slate-950 transition-colors"
+                            >
+                              Retire Early
+                            </button>
+                          ))}
+
                         {canSell &&
                           (confirmSellId === p.id ? (
                             <button
@@ -1360,7 +1412,10 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmSellId(p.id)}
+                              onClick={() => {
+                                setConfirmRetireId(null);
+                                setConfirmSellId(p.id);
+                              }}
                               title="Sell player for 85% market value"
                               className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
                             >

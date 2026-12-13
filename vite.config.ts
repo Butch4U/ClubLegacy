@@ -162,9 +162,13 @@ export default defineConfig(() => {
             /^\/privacy-policy/,
             /^\/app-ads\.txt$/,
             /^\/ads\.txt$/,
+            /^\/play-store-assets\//,
             /\.docx$/,
+            /\.csv$/,
+            /\.xml$/,
           ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/play-store-assets/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {

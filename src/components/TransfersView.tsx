@@ -18,6 +18,7 @@ import {
   AUCTION_CYCLE_SECONDS,
   AUCTION_EXTENSION_RESET_SECONDS,
   AUCTION_EXTENSION_WINDOW_SECONDS,
+  MAX_SELLABLE_AGE,
   RETIRE_AGE,
   TRANSFER_SELLER_SHARE,
 } from '../data/campusConfig';
@@ -33,6 +34,7 @@ interface TransfersViewProps {
   currentUserUid?: string | null;
   onPlaceBid: (targetId: string, customAmount?: number) => void;
   onListPlayerForAuction: (playerId: string, startingPrice: number) => void;
+  onRetirePlayerEarly?: (playerId: string) => void;
   onRunScout: (position: Position) => void;
 }
 
@@ -57,6 +59,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   currentUserUid,
   onPlaceBid,
   onListPlayerForAuction,
+  onRetirePlayerEarly,
   onRunScout,
 }) => {
   const club = career.clubs.find((c) => c.id === career.userClubId)!;
@@ -68,6 +71,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   const [ovrBandFilter, setOvrBandFilter] = useState<'ALL' | 'UP' | 'EVEN' | 'DOWN'>('ALL');
   const [scoutPos, setScoutPos] = useState<Position>('FWD');
   const [selectedSellId, setSelectedSellId] = useState<string>('');
+  const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [customAskMultiplier, setCustomAskMultiplier] = useState<number>(1.0);
   const [customAskInput, setCustomAskInput] = useState<string>('');
 
@@ -108,7 +112,18 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   }, [allAuctions, posFilter, sourceFilter, ovrBandFilter, teamAvgOvr]);
 
   const sellableSquad = useMemo(
-    () => [...club.squad].sort((a, b) => b.rating - a.rating),
+    () =>
+      club.squad
+        .filter((p) => p.age <= MAX_SELLABLE_AGE)
+        .sort((a, b) => b.rating - a.rating),
+    [club.squad]
+  );
+
+  const retiringVeterans = useMemo(
+    () =>
+      club.squad
+        .filter((p) => p.age >= RETIRE_AGE)
+        .sort((a, b) => b.rating - a.rating),
     [club.squad]
   );
 
@@ -183,7 +198,14 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   };
 
   const handlePublishListing = () => {
-    if (!selectedSellPlayer || club.squad.length <= 14 || computedAskPrice < 50_000) return;
+    if (
+      !selectedSellPlayer ||
+      selectedSellPlayer.age > MAX_SELLABLE_AGE ||
+      club.squad.length <= 14 ||
+      computedAskPrice < 50_000
+    ) {
+      return;
+    }
     onListPlayerForAuction(selectedSellPlayer.id, computedAskPrice);
     setSelectedSellId('');
     setCustomAskMultiplier(1.0);
@@ -593,20 +615,20 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              See your player&apos;s estimated market value, then set your opening reserve price — you can ask for more money to test competing managers. You keep <strong className="text-white">100%</strong> of the final sale.
+              See your player&apos;s estimated market value, then set your opening reserve price — you can ask for more money to test competing managers. You keep <strong className="text-white">100%</strong> of the final sale. Players over age {MAX_SELLABLE_AGE} retire at season end and cannot be sold.
             </p>
 
-            {/* Squad Selector */}
+            {/* Squad Selector (Age <= 31 Only) */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-mono uppercase text-slate-400 block">
-                Select Squad Player ({club.squad.length} in squad · min 14)
+                Select Squad Player (Age ≤ {MAX_SELLABLE_AGE} · {sellableSquad.length} eligible · min 14 in squad)
               </label>
               <select
                 value={selectedSellId}
                 onChange={(e) => handleSelectSellPlayer(e.target.value)}
                 className="w-full h-10 px-3 rounded-lg bg-[#070D1B] border border-[#1B2D52] focus:border-[#0088FF] text-xs font-semibold text-white focus:outline-none"
               >
-                <option value="">Choose a player to auction...</option>
+                <option value="">Choose an eligible player (age ≤ {MAX_SELLABLE_AGE}) to auction...</option>
                 {sellableSquad.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.position} · {p.name} (OVR {p.rating}, Age {p.age}) — Est. {formatMoney(p.value)}
@@ -614,6 +636,73 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 ))}
               </select>
             </div>
+
+            {/* Retiring Veterans (Age 32+) — Cannot Be Sold, Can Retire Early Mid-Season */}
+            {retiringVeterans.length > 0 && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-amber-200">
+                    Age {RETIRE_AGE}+ Veterans (Not Sellable)
+                  </span>
+                  <span className="text-[10px] font-mono text-amber-300">
+                    Early Retire Achievement
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-100/85 leading-relaxed">
+                  Players aged {RETIRE_AGE}+ retire at the end of the season and cannot be transferred. Retire them early mid-season for a Farewell Bonus &amp; achievement progress.
+                </p>
+                <div className="space-y-1.5">
+                  {retiringVeterans.map((vet) => (
+                    <div
+                      key={vet.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#070D1B] border border-amber-400/30 px-2.5 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">
+                          {vet.position} · {vet.name}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          Age {vet.age} · OVR {vet.rating}
+                        </div>
+                      </div>
+                      {onRetirePlayerEarly && club.squad.length > 14 ? (
+                        confirmRetireId === vet.id ? (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRetirePlayerEarly(vet.id);
+                                setConfirmRetireId(null);
+                              }}
+                              className="px-2 py-1 rounded bg-amber-400 text-slate-950 text-[11px] font-bold hover:bg-amber-300"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRetireId(null)}
+                              className="px-2 py-1 rounded border border-slate-700 text-slate-300 text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRetireId(vet.id)}
+                            className="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-400 hover:text-slate-950 text-[11px] font-bold transition-colors shrink-0"
+                          >
+                            Retire Early
+                          </button>
+                        )
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-500">Min 14 squad</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {selectedSellPlayer && (
               <div className="rounded-xl border border-[#0088FF]/45 bg-[#070D1B] p-3.5 space-y-3">

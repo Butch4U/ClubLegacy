@@ -20,6 +20,10 @@ import {
 import { getResolvedLineTactics } from '../data/scoutAnalysis';
 import { getClubReadiness, getSquadAverageSharpness } from '../data/trainingCatalog';
 import {
+  ONLINE_MATCH_TICK_MS,
+  isOfficialOnlineCompetition,
+} from '../data/onlineScheduleEngine';
+import {
   Club,
   Fixture,
   KitSlot,
@@ -117,13 +121,40 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   const activeHomeKit = homeKits[activeHomeKitSlot];
   const activeAwayKit = awayKits[activeAwayKitSlot];
 
+  const isLiveOnlineMatch = isOfficialOnlineCompetition(fixture.competition);
   const [minute, setMinute] = useState(0);
+  const [elapsedLiveSec, setElapsedLiveSec] = useState(0);
   const [phase, setPhase] = useState<'PRE' | 'FIRST_HALF' | 'HALFTIME' | 'SECOND_HALF' | 'FULLTIME'>('PRE');
   const [paused, setPaused] = useState(false);
-  const [speed, setSpeed] = useState<1 | 2 | 4>(2);
+  const [speed, setSpeed] = useState<1 | 2 | 4>(isLiveOnlineMatch ? 1 : 2);
   const [muted, setMuted] = useState(soundEngine.muted);
   const [videoPossBoost, setVideoPossBoost] = useState(false);
   const [videoModalOpen, setVideoModalOpen] = useState(false);
+
+  // Real-time 1-second display clock for 10-minute live online matches (600s regular time)
+  useEffect(() => {
+    if (!isLiveOnlineMatch) return;
+    if (phase !== 'FIRST_HALF' && phase !== 'SECOND_HALF') return;
+    const t = window.setInterval(() => {
+      setElapsedLiveSec((s) => Math.min(600, s + 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [isLiveOnlineMatch, phase]);
+
+  const formattedLiveElapsed = `${String(Math.floor(elapsedLiveSec / 60)).padStart(2, '0')}:${String(
+    elapsedLiveSec % 60
+  ).padStart(2, '0')}`;
+
+  const competitionBadgeLabel =
+    fixture.competition === 'Champions'
+      ? `Champions League${fixture.stageLabel ? ` · ${fixture.stageLabel}` : ''}`
+      : fixture.competition === 'Cup'
+      ? `National Cup${fixture.stageLabel ? ` · ${fixture.stageLabel}` : ''}`
+      : fixture.competition === 'GOAT'
+      ? 'GOAT League (Challenge Match)'
+      : fixture.competition === 'Friendly'
+      ? 'Club Friendly'
+      : leagueName ?? 'Local Online League';
 
   // Compute home stadium possession & crowd win-chance advantage (more fans = bigger home winning edge!)
   const homeCrowdWinBonusPct = homeEconomics.homeWinBonusPct;
@@ -233,6 +264,38 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     ]);
   };
 
+  // Official online matches kick off automatically on schedule (players cannot choose kickoff time)
+  useEffect(() => {
+    if (!isLiveOnlineMatch || phase !== 'PRE') return;
+    const t = window.setTimeout(() => {
+      soundEngine.playWhistle();
+      setPhase('FIRST_HALF');
+      setPaused(false);
+      setEvents((prev) =>
+        prev.some((e) => e.type === 'kickoff' && e.minute === 1)
+          ? prev
+          : [{ minute: 1, type: 'kickoff', teamId: homeClub.id, text: 'Kick-off! The referee blows the whistle.' }, ...prev]
+      );
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [isLiveOnlineMatch, phase, homeClub.id]);
+
+  // Official online matches automatically resume for the 2nd half after a short half-time break
+  useEffect(() => {
+    if (!isLiveOnlineMatch || phase !== 'HALFTIME') return;
+    const t = window.setTimeout(() => {
+      soundEngine.playWhistle();
+      setPhase('SECOND_HALF');
+      setPaused(false);
+      setEvents((prev) =>
+        prev.some((e) => e.type === 'kickoff' && e.minute === 46)
+          ? prev
+          : [{ minute: 46, type: 'kickoff', teamId: awayClub.id, text: 'Second half underway! 45 minutes left to decide it.' }, ...prev]
+      );
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [isLiveOnlineMatch, phase, awayClub.id]);
+
   const handleMakeSubstitution = (inId: string) => {
     if (!subOutId || subsUsed >= 5) return;
     const outPlayer = playerMap.get(subOutId);
@@ -259,12 +322,18 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     ]);
   };
 
-  // Match simulation clock
+  // Match simulation clock (Official online matches run live for 10 real minutes with NO fast-forward)
   useEffect(() => {
     if (phase !== 'FIRST_HALF' && phase !== 'SECOND_HALF') return;
-    if (paused) return;
+    if (paused && !isLiveOnlineMatch) return;
 
-    const tickMs = speed === 4 ? 130 : speed === 2 ? 260 : 520;
+    const tickMs = isLiveOnlineMatch
+      ? ONLINE_MATCH_TICK_MS
+      : speed === 4
+      ? 130
+      : speed === 2
+      ? 260
+      : 520;
     const interval = window.setInterval(() => {
       setMinute((prevMin) => {
         const nextMin = prevMin + 1;
@@ -766,6 +835,27 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     <div className="space-y-5">
       {/* Broadcast Scoreboard Bar */}
       <section className="rounded-xl border border-slate-800 bg-[#131B24] px-5 py-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80 text-[11px] font-mono">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-[#0088FF]/20 border border-[#0088FF]/45 text-[#38BDF8] font-bold uppercase tracking-wider">
+              {competitionBadgeLabel}
+            </span>
+            {fixture.scheduledTimeLabel && isLiveOnlineMatch && (
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                Kickoff: {fixture.scheduledTimeLabel}
+              </span>
+            )}
+          </div>
+          {isLiveOnlineMatch ? (
+            <span className="px-2.5 py-0.5 rounded bg-[#FF2800]/20 border border-[#FF2800]/50 text-[#FF7A63] font-bold">
+              ● LIVE
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+              MATCHDAY
+            </span>
+          )}
+        </div>
         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 sm:gap-5 flex-wrap justify-center">
           <div className="flex items-center gap-2.5">
@@ -787,7 +877,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </div>
           </div>
 
-          <div className="px-4 py-2 rounded-lg bg-[#0B1117] border border-slate-800 text-center min-w-[116px]">
+          <div className="px-4 py-2 rounded-lg bg-[#0B1117] border border-slate-800 text-center min-w-[132px]">
             <div className="font-display text-4xl font-bold text-white tracking-wider leading-none tabular-nums">
               {homeGoals} - {awayGoals}
             </div>
@@ -800,6 +890,11 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
                 ? 'FULL-TIME'
                 : `${minute}' LIVE`}
             </div>
+            {isLiveOnlineMatch && (
+              <div className="text-[10px] font-mono text-slate-400 mt-0.5 tabular-nums">
+                {formattedLiveElapsed} / 10:00
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -824,7 +919,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
 
         {/* Playback Controls */}
         <div className="flex items-center gap-2 shrink-0">
-          {phase === 'PRE' && (
+          {phase === 'PRE' && !isLiveOnlineMatch && (
             <button
               type="button"
               onClick={handleKickoff}
@@ -835,7 +930,14 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </button>
           )}
 
-          {phase === 'HALFTIME' && (
+          {phase === 'PRE' && isLiveOnlineMatch && (
+            <div className="px-3.5 py-2 rounded-lg border border-[#FF2800]/45 bg-[#FF2800]/10 text-[#FF7A63] text-xs font-mono font-bold flex items-center gap-1.5 whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-[#FF2800] animate-pulse" />
+              <span>KICKING OFF LIVE...</span>
+            </div>
+          )}
+
+          {phase === 'HALFTIME' && !isLiveOnlineMatch && (
             <button
               type="button"
               onClick={handleStartSecondHalf}
@@ -846,32 +948,45 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </button>
           )}
 
-          {(phase === 'FIRST_HALF' || phase === 'SECOND_HALF') && (
-            <>
-              <button
-                type="button"
-                onClick={() => setPaused((p) => !p)}
-                className="px-3.5 py-2 rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                {paused ? 'Resume' : 'Pause'}
-              </button>
+          {phase === 'HALFTIME' && isLiveOnlineMatch && (
+            <div className="px-3.5 py-2 rounded-lg border border-[#0088FF]/45 bg-[#0088FF]/10 text-[#38BDF8] text-xs font-mono font-bold whitespace-nowrap">
+              HALF-TIME · 2ND HALF STARTING...
+            </div>
+          )}
 
-              <div className="flex items-center p-1 rounded-lg bg-[#0B1117] border border-slate-800">
-                {([1, 2, 4] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setSpeed(s)}
-                    className={`px-2.5 py-1 text-xs font-mono rounded transition-colors ${
-                      speed === s ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {s}x
-                  </button>
-                ))}
+          {(phase === 'FIRST_HALF' || phase === 'SECOND_HALF') && (
+            isLiveOnlineMatch ? (
+              <div className="px-3 py-2 rounded-lg border border-[#FF2800]/45 bg-[#FF2800]/10 text-[#FF7A63] text-xs font-mono font-bold flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-[#FF2800] animate-pulse" />
+                <span>LIVE · {formattedLiveElapsed}/10:00</span>
               </div>
-            </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPaused((p) => !p)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  {paused ? 'Resume' : 'Pause'}
+                </button>
+
+                <div className="flex items-center p-1 rounded-lg bg-[#0B1117] border border-slate-800">
+                  {([1, 2, 4] as const).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setSpeed(s)}
+                      className={`px-2.5 py-1 text-xs font-mono rounded transition-colors ${
+                        speed === s ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {s}x
+                    </button>
+                  ))}
+                </div>
+              </>
+            )
           )}
 
           {phase === 'FULLTIME' && (

@@ -166,10 +166,13 @@ import {
 } from './data/clubGenerator';
 import {
   AUCTION_CYCLE_MS,
+  DAILY_INCOME_MULTIPLIER,
   FACILITY_KEYS,
   MAX_FACILITY_LEVEL,
+  MAX_SELLABLE_AGE,
   RETIRE_AGE,
   TRANSFER_SELLER_SHARE,
+  calculateDailyClubIncome,
   createInitialFacilityCondition,
   formatDurationHours,
   getFacilityBlueprint,
@@ -183,7 +186,6 @@ import {
 import {
   ALL_STORE_PACKS,
   MAX_VIDEOS_PER_DAY,
-  detectUserRegion,
   formatMidnightResetCountdown,
   generateWeeklyRecommendations,
   getActiveBiMonthlyCollection,
@@ -192,6 +194,7 @@ import {
   getDailyVideosUsed,
   getFixtureRegionalSchedule,
   getLocalDateKey,
+  getRegionForCountry,
   getRegionalZone,
   getScoutAdvantageForMatch,
 } from './data/liveOpsCatalog';
@@ -207,6 +210,24 @@ import {
   isStandardFairPool,
 } from './data/goatLeagueEngine';
 import { resolveClubKits } from './data/kitCatalog';
+import {
+  advanceTournamentsWithSeasonDay,
+  applyOnlineScheduleToLeagueFixtures,
+  buildSeasonArchiveRecord,
+  buildSeasonTournaments,
+  computeUserTournamentStats,
+  formatFixtureNextTime,
+  formatKickoffCountdown,
+  getNextUpcomingOfficialFixtures,
+  isFixtureKickoffReached,
+  mergeOnlinePeersIntoTournaments,
+} from './data/onlineScheduleEngine';
+import {
+  dispatchMatchNotification,
+  getSavedMatchNotificationsEnabled,
+  requestMatchNotificationPermission,
+  saveMatchNotificationsEnabled,
+} from './services/matchNotifications';
 import {
   SharedAuctionDoc,
   closeSharedAuction,
@@ -249,6 +270,8 @@ import {
   buildPlayableOnlineClub,
   recordOnlineMatchResult,
   subscribeToOnlineDivision,
+  syncClubToOnlineChampionsDivision,
+  syncClubToOnlineCupDivision,
   syncClubToOnlineDivision,
 } from './services/onlineLeague';
 import { BillingCheckoutResult, PlayProductSku } from './services/playBilling';
@@ -395,11 +418,22 @@ function applyAchievementChecks(
   const mergedAchievements = catalog.map((tpl) => {
     const existing = existingMap.get(tpl.id);
     if (existing) {
+      const currentLevel = existing.level ?? 0;
+      const maxLevel = tpl.maxLevel ?? 1;
+      const targetIdx = Math.min(currentLevel, Math.max(0, (tpl.levelTargets?.length ?? 1) - 1));
       return {
         ...tpl,
         ...existing,
-        rewardCash: tpl.rewardCash,
-        rewardBoostShots: tpl.rewardBoostShots,
+        maxLevel: tpl.maxLevel,
+        levelTargets: tpl.levelTargets,
+        levelRewardsCash: tpl.levelRewardsCash,
+        levelRewardsBoosts: tpl.levelRewardsBoosts,
+        seasonal: tpl.seasonal,
+        target: tpl.levelTargets ? tpl.levelTargets[targetIdx] : tpl.target,
+        rewardCash: tpl.levelRewardsCash ? tpl.levelRewardsCash[targetIdx] : tpl.rewardCash,
+        rewardBoostShots: tpl.levelRewardsBoosts
+          ? tpl.levelRewardsBoosts[targetIdx]
+          : tpl.rewardBoostShots,
       };
     }
     backfilled = true;
@@ -436,6 +470,12 @@ function applyAchievementChecks(
     friend_campus_built: refStats?.friendsCampusBuilt ?? 0,
     friend_elite_rise: refStats?.friendsElite ?? 0,
     recession: userClub && userClub.budget < 0 ? 1 : 0,
+    leveled_clean_sheets: m.seasonCleanSheets ?? 0,
+    leveled_season_goals: m.seasonGoals ?? 0,
+    leveled_season_wins: m.seasonWins ?? 0,
+    leveled_player_growth: m.seasonLevelUps ?? 0,
+    leveled_transfer_master: m.seasonTransfers ?? 0,
+    leveled_early_retire: m.earlyRetirements ?? 0,
   };
 
   let changed = backfilled;
@@ -443,6 +483,45 @@ function applyAchievementChecks(
   let bonusBoostsEarned = 0;
 
   const updatedAchievements = mergedAchievements.map((ach) => {
+    // Progressive 5-level achievements (strictly max 1 level gained per season / month)
+    if (ach.maxLevel && ach.maxLevel > 1 && ach.levelTargets && ach.levelTargets.length > 0) {
+      const currentLevel = ach.level ?? 0;
+      const maxLevel = ach.maxLevel;
+      const rawProgress = progressMap[ach.id] ?? ach.progress;
+      const nextProgress = ach.seasonal ? rawProgress : Math.max(ach.progress, rawProgress);
+      const earnedThisSeason = ach.lastLeveledSeason === career.season;
+      const activeIdx = Math.min(currentLevel, ach.levelTargets.length - 1);
+      const activeTarget = ach.levelTargets[activeIdx];
+
+      if (currentLevel < maxLevel && !earnedThisSeason && nextProgress >= activeTarget) {
+        const newLevel = currentLevel + 1;
+        const cashReward = ach.levelRewardsCash?.[activeIdx] ?? ach.rewardCash ?? 0;
+        const boostReward = ach.levelRewardsBoosts?.[activeIdx] ?? ach.rewardBoostShots ?? 0;
+        const nextIdx = Math.min(newLevel, ach.levelTargets.length - 1);
+        changed = true;
+        bonusCashEarned += cashReward;
+        bonusBoostsEarned += boostReward;
+        onUnlock?.(`${ach.title} (Lv.${newLevel}/${maxLevel})`);
+        soundEngine.playAchievement();
+        return {
+          ...ach,
+          level: newLevel,
+          progress: nextProgress,
+          target: ach.levelTargets[nextIdx],
+          rewardCash: ach.levelRewardsCash?.[nextIdx] ?? cashReward,
+          rewardBoostShots: ach.levelRewardsBoosts?.[nextIdx] ?? boostReward,
+          lastLeveledSeason: career.season,
+          unlockedAt: newLevel >= maxLevel ? new Date().toISOString() : ach.unlockedAt,
+        };
+      }
+
+      if (nextProgress !== ach.progress) {
+        changed = true;
+        return { ...ach, progress: nextProgress };
+      }
+      return ach;
+    }
+
     const nextProgress = Math.max(ach.progress, progressMap[ach.id] ?? ach.progress);
     const newlyUnlocked = !ach.unlockedAt && nextProgress >= ach.target;
     if (newlyUnlocked) {
@@ -585,6 +664,12 @@ export default function App() {
   const [onlineDivisionMeta, setOnlineDivisionMeta] = useState<OnlineDivisionMeta | null>(null);
   const [onlineEntries, setOnlineEntries] = useState<OnlineDivisionEntry[]>([]);
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
+  const [onlineChampionsMeta, setOnlineChampionsMeta] = useState<OnlineDivisionMeta | null>(null);
+  const [onlineChampionsEntries, setOnlineChampionsEntries] = useState<OnlineDivisionEntry[]>([]);
+  const [onlineChampionsMatches, setOnlineChampionsMatches] = useState<OnlineMatchRecord[]>([]);
+  const [onlineCupMeta, setOnlineCupMeta] = useState<OnlineDivisionMeta | null>(null);
+  const [onlineCupEntries, setOnlineCupEntries] = useState<OnlineDivisionEntry[]>([]);
+  const [onlineCupMatches, setOnlineCupMatches] = useState<OnlineMatchRecord[]>([]);
   const [onlineSyncStatus, setOnlineSyncStatus] = useState<
     'idle' | 'syncing' | 'synced' | 'guest' | 'error'
   >('guest');
@@ -596,6 +681,13 @@ export default function App() {
     opponent: GoatDailyOpponent;
     playableClub: Club;
   } | null>(null);
+  const [tournamentMatchTarget, setTournamentMatchTarget] = useState<{
+    fixture: Fixture;
+    playableOpponent: Club;
+  } | null>(null);
+  const [matchNotificationsEnabled, setMatchNotificationsEnabled] = useState<boolean>(() =>
+    getSavedMatchNotificationsEnabled()
+  );
 
   useEffect(() => {
     let resolved = false;
@@ -731,21 +823,55 @@ export default function App() {
     }
     setOnlineSyncStatus('syncing');
     try {
-      const regionId: RegionalZoneId = career.regionId ?? detectUserRegion();
+      const regionId: RegionalZoneId = career.regionId ?? getRegionForCountry(career.countryId);
       const onlineLeagueKey: OnlineLeagueKey = getDefaultOnlineLeagueKey(career.countryId);
       const pool: 'standard' | 'pro' = isStandardFairPool(career) ? 'standard' : 'pro';
       const skillBracketId = getSkillBracket(
         computeManagerSkillRating(career, activeUserClubForSync)
       ).id;
-      const meta = await syncClubToOnlineDivision(
-        firebaseUser,
-        activeUserClubForSync,
-        career.manager.name,
-        regionId,
-        Date.now(),
-        { onlineLeagueKey, pool, skillBracketId }
+      const clStats = computeUserTournamentStats(
+        career.tournaments,
+        activeUserClubForSync.id,
+        'Champions'
       );
+      const cupStats = computeUserTournamentStats(
+        career.tournaments,
+        activeUserClubForSync.id,
+        'Cup'
+      );
+      const [meta, clMeta, cupMeta] = await Promise.all([
+        syncClubToOnlineDivision(
+          firebaseUser,
+          activeUserClubForSync,
+          career.manager.name,
+          regionId,
+          Date.now(),
+          { onlineLeagueKey, pool, skillBracketId }
+        ),
+        career.tournaments?.userInChampions !== false
+          ? syncClubToOnlineChampionsDivision(
+              firebaseUser,
+              activeUserClubForSync,
+              career.manager.name,
+              regionId,
+              Date.now(),
+              { onlineLeagueKey, pool, skillBracketId },
+              clStats
+            )
+          : Promise.resolve(null),
+        syncClubToOnlineCupDivision(
+          firebaseUser,
+          activeUserClubForSync,
+          career.manager.name,
+          regionId,
+          Date.now(),
+          { onlineLeagueKey, pool, skillBracketId },
+          cupStats
+        ),
+      ]);
       setOnlineDivisionMeta(meta);
+      setOnlineChampionsMeta(clMeta);
+      setOnlineCupMeta(cupMeta);
       setOnlineSyncStatus('synced');
     } catch (err) {
       console.warn('Online division sync failed:', err);
@@ -753,9 +879,12 @@ export default function App() {
     }
   }, [firebaseUser, career, activeUserClubForSync]);
 
+  const clPlayedCount = (career?.tournaments?.championsFixtures ?? []).filter((f) => f.played).length;
+  const cupPlayedCount = (career?.tournaments?.cupFixtures ?? []).filter((f) => f.played).length;
+
   const syncKey =
     firebaseUser && career && activeUserClubForSync
-      ? `${firebaseUser.uid}|${career.id}|${career.regionId ?? 'eu_east'}|${career.countryId ?? 'england'}|${career.purchasedStoreCount ?? 0}|${activeUserClubForSync.name}|${activeUserClubForSync.played}|${activeUserClubForSync.points}|${activeUserClubForSync.goalsFor}|${getClubAverageRating(activeUserClubForSync)}`
+      ? `${firebaseUser.uid}|${career.id}|${career.regionId ?? 'eu_east'}|${career.countryId ?? 'england'}|${career.purchasedStoreCount ?? 0}|${activeUserClubForSync.name}|${activeUserClubForSync.played}|${activeUserClubForSync.points}|${activeUserClubForSync.goalsFor}|${clPlayedCount}|${cupPlayedCount}|${getClubAverageRating(activeUserClubForSync)}`
       : null;
 
   useEffect(() => {
@@ -763,6 +892,12 @@ export default function App() {
       setOnlineDivisionMeta(null);
       setOnlineEntries([]);
       setOnlineMatches([]);
+      setOnlineChampionsMeta(null);
+      setOnlineChampionsEntries([]);
+      setOnlineChampionsMatches([]);
+      setOnlineCupMeta(null);
+      setOnlineCupEntries([]);
+      setOnlineCupMatches([]);
       setOnlineSyncStatus(firebaseUser ? 'idle' : 'guest');
       return;
     }
@@ -770,17 +905,73 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncKey]);
 
-  // Subscribe to live division entries & head-to-head match feed once membership doc is synced
+  // Subscribe to live Local League, Champions League & National Cup Firestore divisions
   useEffect(() => {
     if (!firebaseUser || !onlineDivisionMeta || onlineSyncStatus !== 'synced') return;
-    const unsub = subscribeToOnlineDivision(
-      onlineDivisionMeta.divisionId,
-      (entries) => setOnlineEntries(entries),
-      (matches) => setOnlineMatches(matches),
-      () => setOnlineSyncStatus('error')
+    const unsubs: Array<() => void> = [];
+    unsubs.push(
+      subscribeToOnlineDivision(
+        onlineDivisionMeta.divisionId,
+        (entries) => setOnlineEntries(entries),
+        (matches) => setOnlineMatches(matches),
+        () => setOnlineSyncStatus('error')
+      )
     );
-    return unsub;
-  }, [firebaseUser, onlineDivisionMeta, onlineSyncStatus]);
+    if (onlineChampionsMeta) {
+      unsubs.push(
+        subscribeToOnlineDivision(
+          onlineChampionsMeta.divisionId,
+          (entries) => setOnlineChampionsEntries(entries),
+          (matches) => setOnlineChampionsMatches(matches)
+        )
+      );
+    }
+    if (onlineCupMeta) {
+      unsubs.push(
+        subscribeToOnlineDivision(
+          onlineCupMeta.divisionId,
+          (entries) => setOnlineCupEntries(entries),
+          (matches) => setOnlineCupMatches(matches)
+        )
+      );
+    }
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [firebaseUser, onlineDivisionMeta, onlineChampionsMeta, onlineCupMeta, onlineSyncStatus]);
+
+  // Merge real online managers & live Firestore match results into Champions League & National Cup brackets
+  useEffect(() => {
+    if (!firebaseUser || !career?.tournaments) return;
+    if (
+      onlineChampionsEntries.length === 0 &&
+      onlineCupEntries.length === 0 &&
+      onlineChampionsMatches.length === 0 &&
+      onlineCupMatches.length === 0
+    ) {
+      return;
+    }
+    const merged = mergeOnlinePeersIntoTournaments({
+      tournaments: career.tournaments,
+      currentUserUid: firebaseUser.uid,
+      championsPeers: onlineChampionsEntries,
+      cupPeers: onlineCupEntries,
+      championsMatches: onlineChampionsMatches,
+      cupMatches: onlineCupMatches,
+    });
+    if (!merged) return;
+    setSavedCareers((prev) =>
+      prev.map((c) => (c.id === career.id ? { ...c, tournaments: merged } : c))
+    );
+  }, [
+    firebaseUser,
+    career?.id,
+    career?.tournaments,
+    onlineChampionsEntries,
+    onlineCupEntries,
+    onlineChampionsMatches,
+    onlineCupMatches,
+  ]);
 
   // Subscribe to real-time user-only transfer auctions in Firestore
   useEffect(() => {
@@ -979,6 +1170,7 @@ export default function App() {
                 updatedManager = {
                   ...updatedManager,
                   playersTraded: updatedManager.playersTraded + 1,
+                  seasonTransfers: (updatedManager.seasonTransfers ?? 0) + 1,
                 };
                 updatedFin = [
                   {
@@ -1083,9 +1275,30 @@ export default function App() {
     const newCareer = createNewCareer(submission);
     const club = newCareer.clubs.find((cl) => cl.id === newCareer.userClubId);
     const rivalNames = newCareer.clubs.filter((cl) => !cl.isUserClub).map((cl) => cl.name);
+    const startDateKey = getLocalDateKey();
+    const scheduledFixtures = applyOnlineScheduleToLeagueFixtures(
+      newCareer.fixtures,
+      newCareer.season,
+      startDateKey
+    );
+    const tournaments = buildSeasonTournaments({
+      season: newCareer.season,
+      clubs: newCareer.clubs,
+      userClubId: newCareer.userClubId,
+      leagueFixtures: scheduledFixtures,
+      seasonStartDateKey: startDateKey,
+      qualifiedForChampions: true,
+    });
     const enriched: CareerState = {
       ...newCareer,
-      regionId: detectUserRegion(),
+      fixtures: scheduledFixtures,
+      seasonStartDateKey: startDateKey,
+      seasonHistory: [],
+      tournaments,
+      matchNotificationsEnabled,
+      regionId: getRegionForCountry(submission.countryId),
+      onlineLeagueKey: getDefaultOnlineLeagueKey(submission.countryId),
+      lastDailyIncomeDate: getTodayDateKey(),
       weeklyShortlistWeekKey: getCurrentIsoWeekKey(),
       weeklyShortlist: club ? generateWeeklyRecommendations(club, rivalNames) : [],
     };
@@ -1094,7 +1307,10 @@ export default function App() {
     setShowCreateClubScreen(false);
     setActiveTab('overview');
     soundEngine.playAchievement();
-    showToast(`Welcome, ${enriched.manager.name}`, 'Contract signed — your career is live.');
+    showToast(
+      `Welcome, ${enriched.manager.name}`,
+      `${enriched.leagueName}, Champions League & National Cup are live!`
+    );
   };
 
   const handleResumeCareer = (id: string) => {
@@ -1130,7 +1346,7 @@ export default function App() {
       managerNationality: 'Estonia',
       avatarUrl: '',
       specialty: 'tactician',
-      countryId: 'nordia',
+      countryId: 'estonia',
       ambitionId: 'continental_glory',
       fanbaseName: 'Electric Red Ultras',
       mode: 'takeover',
@@ -1138,37 +1354,62 @@ export default function App() {
     });
     const starterClub = starter.clubs.find((cl) => cl.id === starter.userClubId);
     const rivalNames = starter.clubs.filter((cl) => !cl.isUserClub).map((cl) => cl.name);
+    const startDateKey = getLocalDateKey();
+    const scheduledFixtures = applyOnlineScheduleToLeagueFixtures(
+      starter.fixtures,
+      starter.season,
+      startDateKey
+    );
+    const tournaments = buildSeasonTournaments({
+      season: starter.season,
+      clubs: starter.clubs,
+      userClubId: starter.userClubId,
+      leagueFixtures: scheduledFixtures,
+      seasonStartDateKey: startDateKey,
+      qualifiedForChampions: true,
+    });
     const enriched: CareerState = {
       ...starter,
-      regionId: detectUserRegion(),
+      fixtures: scheduledFixtures,
+      seasonStartDateKey: startDateKey,
+      seasonHistory: [],
+      tournaments,
+      matchNotificationsEnabled,
+      regionId: getRegionForCountry('estonia'),
+      onlineLeagueKey: getDefaultOnlineLeagueKey('estonia'),
+      lastDailyIncomeDate: getTodayDateKey(),
       weeklyShortlistWeekKey: getCurrentIsoWeekKey(),
       weeklyShortlist: starterClub ? generateWeeklyRecommendations(starterClub, rivalNames) : [],
     };
     setSavedCareers([enriched]);
     setActiveCareerId(enriched.id);
     setActiveTab('overview');
-  }, [authReady, firebaseUser, guestMode, activeCareerId, savedCareers, showCreateClubScreen]);
+  }, [authReady, firebaseUser, guestMode, activeCareerId, savedCareers, showCreateClubScreen, matchNotificationsEnabled]);
 
   const userClub: Club | null = useMemo(
     () => (career ? career.clubs.find((c) => c.id === career.userClubId) ?? null : null),
     [career]
   );
 
-  // Auto-ensure regional matchmaking zone & weekly personalized recommendations stay fresh
+  // Auto-ensure team-location region & weekly personalized recommendations stay fresh (zero device GPS)
   useEffect(() => {
     if (!career || !userClub) return;
     const currentWeek = getCurrentIsoWeekKey();
-    const needsRegion = !career.regionId;
+    const expectedRegion = getRegionForCountry(career.countryId);
+    const expectedOnlineLeague = getDefaultOnlineLeagueKey(career.countryId);
+    const needsRegion = !career.regionId || career.regionId !== expectedRegion;
+    const needsOnlineLeague = career.onlineLeagueKey !== expectedOnlineLeague;
     const needsShortlist =
       career.weeklyShortlistWeekKey !== currentWeek || !Array.isArray(career.weeklyShortlist);
-    if (!needsRegion && !needsShortlist) return;
+    if (!needsRegion && !needsOnlineLeague && !needsShortlist) return;
 
     const rivalNames = career.clubs.filter((cl) => !cl.isUserClub).map((cl) => cl.name);
     updateCareer((c) => {
       const club = c.clubs.find((cl) => cl.id === c.userClubId);
       return {
         ...c,
-        regionId: c.regionId ?? detectUserRegion(),
+        regionId: getRegionForCountry(c.countryId),
+        onlineLeagueKey: getDefaultOnlineLeagueKey(c.countryId),
         weeklyShortlistWeekKey: currentWeek,
         weeklyShortlist:
           c.weeklyShortlistWeekKey === currentWeek && Array.isArray(c.weeklyShortlist)
@@ -1178,7 +1419,165 @@ export default function App() {
             : [],
       };
     });
-  }, [career?.id, career?.regionId, career?.weeklyShortlistWeekKey, userClub?.id, updateCareer]);
+  }, [
+    career?.id,
+    career?.countryId,
+    career?.regionId,
+    career?.onlineLeagueKey,
+    career?.weeklyShortlistWeekKey,
+    userClub?.id,
+    updateCareer,
+  ]);
+
+  // Backfill online randomized match times & Champions League / National Cup brackets on existing saves
+  useEffect(() => {
+    if (!career || !userClub) return;
+    const missingSchedule = career.fixtures.some(
+      (f) => f.competition === 'League' && !f.scheduledTimeLabel
+    );
+    const missingTournaments = !career.tournaments || career.tournaments.season !== career.season;
+    const missingStartKey = !career.seasonStartDateKey;
+    if (!missingSchedule && !missingTournaments && !missingStartKey) return;
+
+    updateCareer((c) => {
+      const startKey = c.seasonStartDateKey ?? getLocalDateKey();
+      const nextFixtures = missingSchedule
+        ? applyOnlineScheduleToLeagueFixtures(c.fixtures, c.season, startKey)
+        : c.fixtures;
+      const baseTournaments =
+        !c.tournaments || c.tournaments.season !== c.season
+          ? buildSeasonTournaments({
+              season: c.season,
+              clubs: c.clubs,
+              userClubId: c.userClubId,
+              leagueFixtures: nextFixtures,
+              seasonStartDateKey: startKey,
+              qualifiedForChampions: true,
+            })
+          : c.tournaments;
+      const syncedTournaments = advanceTournamentsWithSeasonDay({
+        tournaments: baseTournaments,
+        currentDayIndex: Math.max(0, c.currentRound - 1),
+        userClubId: c.userClubId,
+        leagueFixtures: nextFixtures,
+        seasonStartDateKey: startKey,
+      });
+      return {
+        ...c,
+        seasonStartDateKey: startKey,
+        seasonHistory: c.seasonHistory ?? [],
+        fixtures: nextFixtures,
+        tournaments: syncedTournaments,
+      };
+    });
+  }, [
+    career?.id,
+    career?.season,
+    career?.seasonStartDateKey,
+    career?.tournaments?.season,
+    userClub?.id,
+    updateCareer,
+  ]);
+
+  // Match kickoff notifications poller (fires 15 min before kickoff & at kickoff when enabled on Hub)
+  useEffect(() => {
+    if (!matchNotificationsEnabled || !career) return;
+    const checkUpcoming = () => {
+      const now = Date.now();
+      const upcoming = getNextUpcomingOfficialFixtures(career).slice(0, 4);
+      for (const fx of upcoming) {
+        if (!fx.scheduledKickoffMs) continue;
+        const diffMs = fx.scheduledKickoffMs - now;
+        const compLabel =
+          fx.competition === 'Champions'
+            ? 'Champions League'
+            : fx.competition === 'Cup'
+            ? 'National Cup'
+            : career.leagueName ?? 'Local League';
+        if (diffMs > 0 && diffMs <= 15 * 60 * 1000) {
+          void dispatchMatchNotification({
+            dedupeKey: `pre_${fx.id}`,
+            title: `Next Match Soon · ${compLabel}`,
+            body: `Kickoff at ${fx.scheduledTimeLabel ?? 'soon'}. Set your lineup & tactics!`,
+            onFallbackToast: (title, detail) => showToast(title, detail),
+          });
+        } else if (diffMs <= 0 && diffMs >= -10 * 60 * 1000) {
+          void dispatchMatchNotification({
+            dedupeKey: `ko_${fx.id}`,
+            title: `LIVE KICKOFF · ${compLabel}`,
+            body: `Your ${fx.scheduledTimeLabel ?? ''} match is live now! Join the touchline for +6% possession.`,
+            onFallbackToast: (title, detail) => showToast(title, detail),
+          });
+        }
+      }
+    };
+    checkUpcoming();
+    const timer = window.setInterval(checkUpcoming, 30_000);
+    return () => window.clearInterval(timer);
+  }, [matchNotificationsEnabled, career, showToast]);
+
+  const handleToggleMatchNotifications = async () => {
+    if (matchNotificationsEnabled) {
+      setMatchNotificationsEnabled(false);
+      saveMatchNotificationsEnabled(false);
+      updateCareer((c) => ({ ...c, matchNotificationsEnabled: false }));
+      showToast('Match Notifications OFF', 'You can turn match kickoff alerts back on anytime from the Hub.');
+      return;
+    }
+
+    const perm = await requestMatchNotificationPermission();
+    setMatchNotificationsEnabled(true);
+    saveMatchNotificationsEnabled(true);
+    updateCareer((c) => ({ ...c, matchNotificationsEnabled: true }));
+    if (perm.granted) {
+      void dispatchMatchNotification({
+        dedupeKey: `alerts_enabled_${Date.now()}`,
+        title: 'Club Legacy Match Alerts Active',
+        body: 'You will be notified before your scheduled Local League, Champions League & National Cup kickoffs.',
+      });
+      showToast('Match Notifications ON', 'You will receive alerts before every scheduled live kickoff.');
+    } else {
+      showToast(
+        'In-App Match Alerts ON',
+        'Device notifications are blocked by browser settings — in-app kickoff alerts are now active.'
+      );
+    }
+  };
+
+  // Daily Club Commercial Income — credited automatically once per local calendar day
+  useEffect(() => {
+    if (!career || !userClub) return;
+    const todayKey = getTodayDateKey();
+    if (career.lastDailyIncomeDate === todayKey) return;
+    const dailyCash = calculateDailyClubIncome(userClub, career.trophyCabinet.length);
+    updateCareer((c) => {
+      if (c.lastDailyIncomeDate === todayKey) return c;
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      if (!club) return c;
+      const payout = calculateDailyClubIncome(club, c.trophyCabinet.length);
+      return {
+        ...c,
+        lastDailyIncomeDate: todayKey,
+        clubs: c.clubs.map((cl) =>
+          cl.id === club.id ? { ...cl, budget: cl.budget + payout } : cl
+        ),
+        financialHistory: [
+          {
+            id: uid('fin'),
+            round: c.currentRound,
+            label: `Daily Club Commercial Income (${todayKey})`,
+            amount: payout,
+            category: 'Sponsor',
+          },
+          ...c.financialHistory,
+        ],
+      };
+    });
+    showToast(
+      `Daily Club Income Credited: +${formatMoney(dailyCash)}`,
+      'Credited from your stadium, merch store, museum, and campus facilities.'
+    );
+  }, [career?.id, career?.lastDailyIncomeDate, userClub?.id, updateCareer, showToast]);
 
   // Unified Sponsor Video Launcher enforcing Global Max 30 Videos / Day (Resets at Midnight 00:00)
   const openSponsorVideo = useCallback(
@@ -2004,6 +2403,13 @@ export default function App() {
       const club = c.clubs.find((cl) => cl.id === c.userClubId);
       const player = club?.squad.find((p) => p.id === playerId);
       if (!club || !player || club.squad.length <= 14) return c;
+      if (player.age > MAX_SELLABLE_AGE) {
+        showToast(
+          `Cannot Sell ${player.name} (Age ${player.age})`,
+          `Players over ${MAX_SELLABLE_AGE} retire at season end and cannot be sold. Use "Retire Early" for a farewell bonus.`
+        );
+        return c;
+      }
 
       const salePrice = Math.round(player.value * TRANSFER_SELLER_SHARE);
       const nextSquad = club.squad.filter((p) => p.id !== playerId);
@@ -2012,7 +2418,11 @@ export default function App() {
       showToast(`Sold ${player.name}`, `+${formatMoney(salePrice)} (50% transfer share) added to treasury.`);
       return {
         ...c,
-        manager: { ...c.manager, playersTraded: c.manager.playersTraded + 1 },
+        manager: {
+          ...c.manager,
+          playersTraded: c.manager.playersTraded + 1,
+          seasonTransfers: (c.manager.seasonTransfers ?? 0) + 1,
+        },
         clubs: c.clubs.map((cl) =>
           cl.id === c.userClubId
             ? {
@@ -2035,6 +2445,88 @@ export default function App() {
           ...c.financialHistory,
         ],
       };
+    });
+  };
+
+  const handleRetirePlayerEarly = (playerId: string) => {
+    updateCareer((c) => {
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      const player = club?.squad.find((p) => p.id === playerId);
+      if (!club || !player) return c;
+      if (player.age < RETIRE_AGE) {
+        showToast(
+          'Early Retirement Unavailable',
+          `Only players aged ${RETIRE_AGE}+ can retire mid-season.`
+        );
+        return c;
+      }
+      if (club.squad.length <= 14) {
+        showToast(
+          'Minimum Squad Size Reached',
+          'Keep at least 15 players in your squad before retiring a veteran mid-season.'
+        );
+        return c;
+      }
+
+      const farewellBonus = 350_000;
+      const nextSquad = club.squad.filter((p) => p.id !== playerId);
+      const lineup = autoPickLineup(nextSquad, club.tactics.formation);
+
+      soundEngine.playAchievement();
+      showToast(
+        `${player.name} Retired Early`,
+        `Club farewell testimonial awarded +${formatMoney(farewellBonus)} & +2 Fan Loyalty!`
+      );
+
+      const nextCareer: CareerState = {
+        ...c,
+        manager: {
+          ...c.manager,
+          earlyRetirements: (c.manager.earlyRetirements ?? 0) + 1,
+          seasonEarlyRetirements: (c.manager.seasonEarlyRetirements ?? 0) + 1,
+        },
+        clubs: c.clubs.map((cl) =>
+          cl.id === c.userClubId
+            ? {
+                ...cl,
+                budget: cl.budget + farewellBonus,
+                fanLoyalty: Math.min(100, cl.fanLoyalty + 2),
+                squad: nextSquad,
+                startingIds: lineup.startingIds,
+                benchIds: lineup.benchIds,
+              }
+            : cl
+        ),
+        inbox: [
+          {
+            id: uid('msg'),
+            dateLabel: `Season ${c.season} · Round ${c.currentRound}`,
+            sender: 'Club Chairman',
+            senderRole: 'Farewell Tribute',
+            subject: `Early Retirement Ceremony: ${player.name} (Age ${player.age})`,
+            body: `${player.name} (${player.position}, OVR ${player.rating}) hung up their boots mid-season to a standing ovation. Fans packed the farewell testimonial, raising ${formatMoney(
+              farewellBonus
+            )} and lifting fan loyalty!`,
+            read: false,
+            category: 'board',
+          },
+          ...c.inbox,
+        ],
+        financialHistory: [
+          {
+            id: uid('fin'),
+            round: c.currentRound,
+            label: `Farewell Testimonial: ${player.name}`,
+            amount: farewellBonus,
+            category: 'Matchday',
+          },
+          ...c.financialHistory,
+        ],
+      };
+
+      return applyAchievementChecks(nextCareer, (achTitle) =>
+        showToast(`Achievement Unlocked: ${achTitle}`, 'Early retirement reward credited!')
+      );
     });
   };
 
@@ -2104,7 +2596,7 @@ export default function App() {
     setActiveMatchFixture(goatFixture);
     setActiveTab('matchday');
     showToast(
-      `GOAT League Match #${opponent.slotIndex}/6`,
+      `GOAT League Match #${opponent.slotIndex}/10`,
       `vs ${opponent.member.clubName} (OVR ${opponent.member.clubOvr}) — score big for the Top 10!`
     );
   };
@@ -2192,10 +2684,80 @@ export default function App() {
   };
 
   const handleStartLeagueMatch = (fixture: Fixture) => {
+    if (!isFixtureKickoffReached(fixture)) {
+      showToast(
+        'Match Not Live Yet',
+        `Next match: ${formatFixtureNextTime(fixture)} (starts in ${formatKickoffCountdown(fixture.scheduledKickoffMs)}).`
+      );
+      return;
+    }
     setOnlineChallengeTarget(null);
     setGoatMatchTarget(null);
+    setTournamentMatchTarget(null);
     setActiveMatchFixture(fixture);
     setActiveTab('matchday');
+  };
+
+  const handleStartTournamentMatch = (fixture: Fixture) => {
+    if (!career || !career.tournaments) return;
+    if (!isFixtureKickoffReached(fixture)) {
+      showToast(
+        'Match Not Live Yet',
+        `Next match: ${formatFixtureNextTime(fixture)} (starts in ${formatKickoffCountdown(fixture.scheduledKickoffMs)}).`
+      );
+      return;
+    }
+    const isHomeUser = fixture.homeClubId === career.userClubId;
+    const oppId = isHomeUser ? fixture.awayClubId : fixture.homeClubId;
+    const existingDomestic = career.clubs.find((cl) => cl.id === oppId);
+    const pool =
+      fixture.competition === 'Champions'
+        ? career.tournaments.championsClubs
+        : career.tournaments.cupClubs;
+    const ref = pool.find((cl) => cl.id === oppId);
+
+    const matchedOnlinePool =
+      fixture.competition === 'Champions' ? onlineChampionsEntries : onlineCupEntries;
+    const matchedOnlineEntry = ref?.onlineUid
+      ? matchedOnlinePool.find((e) => e.uid === ref.onlineUid)
+      : undefined;
+
+    const playableOpponent: Club = matchedOnlineEntry
+      ? { ...buildPlayableOnlineClub(matchedOnlineEntry), id: oppId }
+      : existingDomestic
+      ? existingDomestic
+      : {
+          ...buildPlayableGoatClub({
+            id: oppId,
+            clubName: ref?.name ?? 'Continental Rivals',
+            shortName: ref?.shortName ?? 'RIV',
+            managerName: ref?.managerName ?? 'Coach Morales',
+            primaryColor: ref?.primaryColor ?? '#0088FF',
+            secondaryColor: ref?.secondaryColor ?? '#FFFFFF',
+            formation: '4-3-3',
+            clubOvr: ref?.ovr ?? 76,
+            skillRating: 1200,
+            played: 0,
+            wins: 0,
+            draws: 0,
+            losses: 0,
+            goalsFor: 0,
+            goalsAgainst: 0,
+            isUser: false,
+            isRealPeer: Boolean(ref?.onlineUid),
+          }),
+          id: oppId,
+        };
+
+    setOnlineChallengeTarget(null);
+    setGoatMatchTarget(null);
+    setTournamentMatchTarget({ fixture, playableOpponent });
+    setActiveMatchFixture(fixture);
+    setActiveTab('matchday');
+    showToast(
+      `${fixture.competition === 'Champions' ? 'Champions League' : 'National Cup'} Live`,
+      `${fixture.stageLabel ?? ''} · Kickoff ${fixture.scheduledTimeLabel ?? ''}`
+    );
   };
 
   const handleChallengeOnlineManager = (entry: OnlineDivisionEntry) => {
@@ -2300,15 +2862,18 @@ export default function App() {
           };
         });
 
-        const goatMatchCash = wonGoat ? 180_000 : drewGoat ? 80_000 : 35_000;
+        const goatMatchCash = Math.round(
+          (wonGoat ? 180_000 : drewGoat ? 80_000 : 35_000) * DAILY_INCOME_MULTIPLIER
+        );
+        const goatCleanSheet = oppGoals === 0;
         const rareSet = new Set<CrestEmblem>(c.unlockedRareEmblems ?? []);
         const unlockedTitanNow = nextGoatGoals >= 25 && !rareSet.has('goat_titan_wing');
         if (nextGoatGoals >= 25) rareSet.add('goat_titan_wing');
 
         showToast(
           `GOAT League Full-Time: ${result.homeGoals} - ${result.awayGoals}`,
-          `+${userGoals} Goals (${nextGoatGoals} total this month · ${playedIds.length}/6 today)${
-            unlockedTitanNow ? ' · Rare Emblem Unlocked: Titan Wing!' : ''
+          `+${userGoals} Goals (${nextGoatGoals} total this month · ${playedIds.length}/10 today)${
+            unlockedTitanNow ? ' · Rare Badge Unlocked: Titan Wing!' : ''
           }`
         );
 
@@ -2333,7 +2898,12 @@ export default function App() {
             careerDraws: c.manager.careerDraws + (drewGoat ? 1 : 0),
             careerLosses: c.manager.careerLosses + (!wonGoat && !drewGoat ? 1 : 0),
             careerGoals: c.manager.careerGoals + userGoals,
+            careerCleanSheets: c.manager.careerCleanSheets + (goatCleanSheet ? 1 : 0),
             playersLeveledUp: c.manager.playersLeveledUp + goatLeveled,
+            seasonWins: (c.manager.seasonWins ?? 0) + (wonGoat ? 1 : 0),
+            seasonGoals: (c.manager.seasonGoals ?? 0) + userGoals,
+            seasonCleanSheets: (c.manager.seasonCleanSheets ?? 0) + (goatCleanSheet ? 1 : 0),
+            seasonLevelUps: (c.manager.seasonLevelUps ?? 0) + goatLeveled,
           },
           clubs: c.clubs.map((cl) =>
             cl.id === club.id
@@ -2351,6 +2921,156 @@ export default function App() {
               round: c.currentRound,
               label: `GOAT League Match Bonus (${result.homeGoals}-${result.awayGoals})`,
               amount: goatMatchCash,
+              category: 'Matchday',
+            },
+            ...c.financialHistory,
+          ],
+        };
+      }
+
+      // Champions League & National Cup official match completion
+      if (
+        (activeMatchFixture?.competition === 'Champions' ||
+          activeMatchFixture?.competition === 'Cup') &&
+        c.tournaments
+      ) {
+        const isCl = activeMatchFixture.competition === 'Champions';
+        const isKnockout = !isCl || !activeMatchFixture.stageLabel?.startsWith('Group');
+        let finalHome = result.homeGoals;
+        let finalAway = result.awayGoals;
+        // Real knockout cup / CL knockout rule: ties resolved on penalties (+1 decisive tiebreak goal)
+        if (isKnockout && finalHome === finalAway) {
+          if (isUserHome) finalHome += 1;
+          else finalAway += 1;
+        }
+        const adjUserGoals = isUserHome ? finalHome : finalAway;
+        const adjOppGoals = isUserHome ? finalAway : finalHome;
+        const wonComp = adjUserGoals > adjOppGoals;
+        const drewComp = adjUserGoals === adjOppGoals;
+        const cleanComp = adjOppGoals === 0;
+        const compBonus = Math.round(
+          (isCl
+            ? wonComp
+              ? 650_000
+              : drewComp
+              ? 280_000
+              : 120_000
+            : wonComp
+            ? 450_000
+            : 100_000) * DAILY_INCOME_MULTIPLIER
+        );
+
+        const updatedClFixtures = isCl
+          ? c.tournaments.championsFixtures.map((f) =>
+              f.id === activeMatchFixture.id
+                ? { ...f, played: true, homeGoals: finalHome, awayGoals: finalAway, events: result.events }
+                : f
+            )
+          : c.tournaments.championsFixtures;
+        const updatedCupFixtures = !isCl
+          ? c.tournaments.cupFixtures.map((f) =>
+              f.id === activeMatchFixture.id
+                ? { ...f, played: true, homeGoals: finalHome, awayGoals: finalAway, events: result.events }
+                : f
+            )
+          : c.tournaments.cupFixtures;
+
+        const nextTournaments = advanceTournamentsWithSeasonDay({
+          tournaments: {
+            ...c.tournaments,
+            championsFixtures: updatedClFixtures,
+            cupFixtures: updatedCupFixtures,
+          },
+          currentDayIndex: Math.max(c.currentRound, (activeMatchFixture.scheduledDayIndex ?? 0) + 1),
+          userClubId: c.userClubId,
+          leagueFixtures: c.fixtures,
+          seasonStartDateKey: c.seasonStartDateKey ?? getLocalDateKey(),
+        });
+
+        const wonFinal = activeMatchFixture.stageLabel === 'Final' && wonComp;
+        const newTrophy = wonFinal
+          ? [
+              {
+                season: c.season,
+                competition: isCl ? 'Champions League Trophy' : 'National Cup Trophy',
+                clubName: club.name,
+              },
+            ]
+          : [];
+
+        const updatedSquad = club.squad.map((p) => {
+          const mins = result.playedMinutes[p.id] ?? 0;
+          if (mins === 0) return { ...p, stamina: Math.min(100, p.stamina + 8) };
+          const endSta = result.finalStamina[p.id] ?? p.stamina;
+          return {
+            ...p,
+            stamina: Math.max(28, Math.min(100, Math.round(endSta))),
+            matchBoost: 0,
+            goals: p.goals + (result.userScorers[p.id] ?? 0),
+            assists: p.assists + (result.userAssists[p.id] ?? 0),
+            appearances: p.appearances + 1,
+            morale: Math.min(100, Math.max(40, p.morale + (wonComp ? 4 : drewComp ? 1 : -3))),
+          };
+        });
+
+        // Record official Online Champions League / Online National Cup result in Firestore
+        const targetTournamentMeta = isCl ? onlineChampionsMeta : onlineCupMeta;
+        if (firebaseUser && targetTournamentMeta) {
+          const compPool = isCl ? c.tournaments.championsClubs : c.tournaments.cupClubs;
+          const oppClubId = isUserHome ? activeMatchFixture.awayClubId : activeMatchFixture.homeClubId;
+          const oppRef = compPool.find((cl) => cl.id === oppClubId);
+          const oppUidSafe = (oppRef?.onlineUid || oppClubId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'rival_club';
+          const oppNameSafe = oppRef?.name ?? tournamentMatchTarget?.playableOpponent.name ?? 'Rival Club';
+          if (oppUidSafe !== firebaseUser.uid) {
+            void recordOnlineMatchResult({
+              divisionId: targetTournamentMeta.divisionId,
+              recordedByUid: firebaseUser.uid,
+              homeUid: isUserHome ? firebaseUser.uid : oppUidSafe,
+              homeClubName: isUserHome ? club.name : oppNameSafe,
+              awayUid: isUserHome ? oppUidSafe : firebaseUser.uid,
+              awayClubName: isUserHome ? oppNameSafe : club.name,
+              homeGoals: finalHome,
+              awayGoals: finalAway,
+              round: activeMatchFixture.round || 1,
+            });
+          }
+        }
+
+        showToast(
+          `${isCl ? 'Champions League' : 'National Cup'} FT: ${finalHome} - ${finalAway}`,
+          wonFinal
+            ? `CHAMPIONS! ${isCl ? 'Champions League' : 'National Cup'} Trophy added to your cabinet!`
+            : `+${formatMoney(compBonus)} prize bonus · Online standings & bracket updated`
+        );
+
+        return {
+          ...c,
+          scoutPassMatchesLeft: nextScoutMatchesLeft,
+          scoutPassTier: nextScoutPassTier,
+          tournaments: nextTournaments,
+          trophyCabinet: [...c.trophyCabinet, ...newTrophy],
+          clubs: c.clubs.map((cl) =>
+            cl.id === club.id
+              ? { ...cl, budget: cl.budget + compBonus, tactics: result.finalTactics, squad: updatedSquad }
+              : cl
+          ),
+          manager: {
+            ...c.manager,
+            careerWins: c.manager.careerWins + (wonComp ? 1 : 0),
+            careerDraws: c.manager.careerDraws + (drewComp ? 1 : 0),
+            careerLosses: c.manager.careerLosses + (!wonComp && !drewComp ? 1 : 0),
+            careerGoals: c.manager.careerGoals + adjUserGoals,
+            careerCleanSheets: c.manager.careerCleanSheets + (cleanComp ? 1 : 0),
+            seasonWins: (c.manager.seasonWins ?? 0) + (wonComp ? 1 : 0),
+            seasonGoals: (c.manager.seasonGoals ?? 0) + adjUserGoals,
+            seasonCleanSheets: (c.manager.seasonCleanSheets ?? 0) + (cleanComp ? 1 : 0),
+          },
+          financialHistory: [
+            {
+              id: uid('fin'),
+              round: c.currentRound,
+              label: `${isCl ? 'Champions League' : 'National Cup'} (${activeMatchFixture.stageLabel ?? 'Match'})`,
+              amount: compBonus,
               category: 'Matchday',
             },
             ...c.financialHistory,
@@ -2508,8 +3228,10 @@ export default function App() {
       // 2. Finances for the matchday (tickets + parking + food + merch + museum + GOAT stadium sponsor)
       const currentPos = Math.max(1, sortLeagueTable(c.clubs).findIndex((cl) => cl.id === club.id) + 1);
       const economics = calculateMatchdayEconomics(club, currentPos, c.trophyCabinet.length);
-      const ticketIncome = isUserHome ? economics.totalHomeMatchIncome : 140_000;
-      const winBonus = won ? 250_000 : drawn ? 90_000 : 0;
+      const ticketIncome = isUserHome
+        ? economics.totalHomeMatchIncome
+        : Math.round(140_000 * DAILY_INCOME_MULTIPLIER);
+      const winBonus = Math.round((won ? 250_000 : drawn ? 90_000 : 0) * DAILY_INCOME_MULTIPLIER);
       const sponsorRoundPayout =
         club.activeSponsor && club.activeSponsor.payoutMode === 'per_round'
           ? club.activeSponsor.instalmentAmount
@@ -2715,8 +3437,10 @@ export default function App() {
       }
 
       if (matchRound % 3 === 0 && updatedUserSquad.length > 15) {
+        const sellableSquad = updatedUserSquad.filter((p) => p.age <= MAX_SELLABLE_AGE);
         const targetPlayer =
-          updatedUserSquad.find((p) => p.age <= 25 && p.rating >= 72) ?? updatedUserSquad[5];
+          sellableSquad.find((p) => p.age <= 25 && p.rating >= 72) ?? sellableSquad[0];
+        if (targetPlayer) {
         const bidder = updatedClubs.find((cl) => !cl.isUserClub) ?? updatedClubs[1];
         const bidAmount = Math.round((targetPlayer.value * 1.18) / 50_000) * 50_000;
         newInbox.unshift({
@@ -2740,6 +3464,7 @@ export default function App() {
             amount: bidAmount,
           },
         });
+        }
       }
 
       // Check if 1-month league cycle just completed -> award Title (#1), Championships (#1-4), or Cup (#5-6)
@@ -2850,6 +3575,10 @@ export default function App() {
           careerCleanSheets: c.manager.careerCleanSheets + (cleanSheet ? 1 : 0),
           fairPlayMatches: c.manager.fairPlayMatches + (fairPlay ? 1 : 0),
           playersLeveledUp: c.manager.playersLeveledUp + leveledUpCount,
+          seasonWins: (c.manager.seasonWins ?? 0) + (won ? 1 : 0),
+          seasonGoals: (c.manager.seasonGoals ?? 0) + userGoals,
+          seasonCleanSheets: (c.manager.seasonCleanSheets ?? 0) + (cleanSheet ? 1 : 0),
+          seasonLevelUps: (c.manager.seasonLevelUps ?? 0) + leveledUpCount,
         },
       };
     });
@@ -2882,12 +3611,35 @@ export default function App() {
     }
 
     const wasGoatMatch = Boolean(result.goatOpponentId);
+    const wasClMatch = activeMatchFixture?.competition === 'Champions';
+    const wasCupMatch = activeMatchFixture?.competition === 'Cup';
     setGoatMatchTarget(null);
+    setTournamentMatchTarget(null);
     setActiveMatchFixture(null);
     if (wasGoatMatch) {
       setCompetitionsSubTab('goat');
       setActiveTab('competitions');
+    } else if (wasClMatch) {
+      setCompetitionsSubTab('champions');
+      setActiveTab('competitions');
+    } else if (wasCupMatch) {
+      setCompetitionsSubTab('cup');
+      setActiveTab('competitions');
     } else {
+      // Advance Cup & Champions League tables in lockstep with league matchdays
+      updateCareer((c) => {
+        if (!c.tournaments) return c;
+        return {
+          ...c,
+          tournaments: advanceTournamentsWithSeasonDay({
+            tournaments: c.tournaments,
+            currentDayIndex: Math.max(0, c.currentRound - 1),
+            userClubId: c.userClubId,
+            leagueFixtures: c.fixtures,
+            seasonStartDateKey: c.seasonStartDateKey ?? getLocalDateKey(),
+          }),
+        };
+      });
       setActiveTab('overview');
     }
   };
@@ -2973,7 +3725,22 @@ export default function App() {
       };
 
       // Monthly strength-based division re-seeding (strict <= 10 OVR spread, 12 clubs = 22 rounds)
-      const reseeded = reseedMonthlyDivision(resetUserClub, c.countryId ?? 'nordia', nextSeason);
+      const archivedFinishedSeason = buildSeasonArchiveRecord(c);
+      const nextSeasonStartKey = getLocalDateKey();
+      const reseeded = reseedMonthlyDivision(resetUserClub, c.countryId ?? 'estonia', nextSeason);
+      const scheduledNextFixtures = applyOnlineScheduleToLeagueFixtures(
+        reseeded.fixtures,
+        nextSeason,
+        nextSeasonStartKey
+      );
+      const nextTournaments = buildSeasonTournaments({
+        season: nextSeason,
+        clubs: reseeded.clubs,
+        userClubId: c.userClubId,
+        leagueFixtures: scheduledNextFixtures,
+        seasonStartDateKey: nextSeasonStartKey,
+        qualifiedForChampions: prevPos <= 4,
+      });
       const nextMonthLabel = getMonthSeasonLabel(nextSeason);
       const newRivals = reseeded.clubs.filter((cl) => !cl.isUserClub);
 
@@ -3002,6 +3769,12 @@ export default function App() {
             ]
           : [];
 
+      const resetAchievementsForNewSeason = c.achievements.map((ach) =>
+        ach.seasonal && ach.maxLevel && ach.maxLevel > 1
+          ? { ...ach, progress: 0 }
+          : ach
+      );
+
       return {
         ...c,
         season: nextSeason,
@@ -3012,7 +3785,20 @@ export default function App() {
         joinedMidSeason: false,
         boostShots: (c.boostShots ?? 7) + 3,
         clubs: reseeded.clubs,
-        fixtures: reseeded.fixtures,
+        fixtures: scheduledNextFixtures,
+        seasonStartDateKey: nextSeasonStartKey,
+        seasonHistory: [...(c.seasonHistory ?? []), archivedFinishedSeason],
+        tournaments: nextTournaments,
+        achievements: resetAchievementsForNewSeason,
+        manager: {
+          ...c.manager,
+          seasonWins: 0,
+          seasonGoals: 0,
+          seasonCleanSheets: 0,
+          seasonTransfers: 0,
+          seasonLevelUps: 0,
+          seasonEarlyRetirements: 0,
+        },
         transferMarket: generateTransferMarket(
           getClubAverageRating(resetUserClub),
           c.manager.specialty === 'negotiator'
@@ -3243,6 +4029,13 @@ export default function App() {
     const activeUserClub = activeCareer?.clubs.find((cl) => cl.id === activeCareer.userClubId);
     const player = activeUserClub?.squad.find((p) => p.id === playerId);
     if (!activeCareer || !activeUserClub || !player || activeUserClub.squad.length <= 14) return;
+    if (player.age > MAX_SELLABLE_AGE) {
+      showToast(
+        `Cannot Auction ${player.name} (Age ${player.age})`,
+        `Players over ${MAX_SELLABLE_AGE} retire at season end and cannot be sold. Use "Retire Early" instead.`
+      );
+      return;
+    }
 
     const listedNow = Date.now();
     const cycle = getAuctionCycleInfo(listedNow);
@@ -3488,7 +4281,11 @@ export default function App() {
         ...c,
         trainingDoneThisRound: coachApplied ? true : c.trainingDoneThisRound,
         doubleTrainingXpActive: false,
-        manager: { ...c.manager, playersLeveledUp: c.manager.playersLeveledUp + leveled },
+        manager: {
+          ...c.manager,
+          playersLeveledUp: c.manager.playersLeveledUp + leveled,
+          seasonLevelUps: (c.manager.seasonLevelUps ?? 0) + leveled,
+        },
         clubs: c.clubs.map((cl) =>
           cl.id === club.id
             ? {
@@ -4999,13 +5796,17 @@ export default function App() {
   ];
 
   const homeClubForMatch = activeMatchFixture
-    ? career.clubs.find((c) => c.id === activeMatchFixture.homeClubId) ?? userClub
+    ? tournamentMatchTarget && activeMatchFixture.homeClubId === tournamentMatchTarget.playableOpponent.id
+      ? tournamentMatchTarget.playableOpponent
+      : career.clubs.find((c) => c.id === activeMatchFixture.homeClubId) ?? userClub
     : null;
   const awayClubForMatch = activeMatchFixture
     ? goatMatchTarget && activeMatchFixture.awayClubId === goatMatchTarget.playableClub.id
       ? goatMatchTarget.playableClub
       : onlineChallengeTarget && activeMatchFixture.awayClubId === onlineChallengeTarget.playableClub.id
       ? onlineChallengeTarget.playableClub
+      : tournamentMatchTarget && activeMatchFixture.awayClubId === tournamentMatchTarget.playableOpponent.id
+      ? tournamentMatchTarget.playableOpponent
       : career.clubs.find((c) => c.id === activeMatchFixture.awayClubId) ?? career.clubs[1]
     : null;
   const activeMatchScoutEdge =
@@ -5450,6 +6251,9 @@ export default function App() {
                       setCompetitionsSubTab('goat');
                       setActiveTab('competitions');
                     }}
+                    matchNotificationsEnabled={matchNotificationsEnabled}
+                    onToggleMatchNotifications={() => void handleToggleMatchNotifications()}
+                    onStartTournamentMatch={handleStartTournamentMatch}
                   />
                 ) : activeTab === 'squad' ? (
                   <SquadTacticsView
@@ -5478,6 +6282,7 @@ export default function App() {
                     onSwapPlayers={handleSwapPlayers}
                     onAutoPick={handleAutoPick}
                     onSellPlayer={handleSellPlayer}
+                    onRetirePlayerEarly={handleRetirePlayerEarly}
                     onOpenSponsorVideo={() => openSponsorVideo({ mode: 'stamina' })}
                     onOpenBoostShots={(playerId) =>
                       setBoostModalState({ open: true, playerId: playerId ?? null })
@@ -5502,6 +6307,7 @@ export default function App() {
                     onPlaceBid={handlePlaceBid}
                     onRunScout={handleRunScout}
                     onListPlayerForAuction={handleListPlayerForAuction}
+                    onRetirePlayerEarly={handleRetirePlayerEarly}
                   />
                 ) : activeTab === 'training' ? (
                   <TrainingAcademyView
@@ -5560,6 +6366,12 @@ export default function App() {
                     onlineDivisionMeta={onlineDivisionMeta}
                     onlineEntries={onlineEntries}
                     onlineMatches={onlineMatches}
+                    onlineChampionsMeta={onlineChampionsMeta}
+                    onlineChampionsEntries={onlineChampionsEntries}
+                    onlineChampionsMatches={onlineChampionsMatches}
+                    onlineCupMeta={onlineCupMeta}
+                    onlineCupEntries={onlineCupEntries}
+                    onlineCupMatches={onlineCupMatches}
                     onlineSyncStatus={onlineSyncStatus}
                     currentUserUid={firebaseUser?.uid ?? null}
                     blockedUids={blockedUids}
@@ -5570,6 +6382,7 @@ export default function App() {
                     onOpenFriendlyPicker={() => setFriendlyPickerOpen(true)}
                     onStartGoatMatch={handleStartGoatMatch}
                     onClaimGoatRewards={handleClaimGoatRewards}
+                    onStartTournamentMatch={handleStartTournamentMatch}
                     invitedFriendsCount={referrals.length}
                     onOpenInviteFriends={() => {
                       setFriendsInitialTab('invite');

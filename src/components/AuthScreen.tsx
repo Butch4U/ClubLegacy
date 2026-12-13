@@ -34,7 +34,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   pendingReferralCode,
 }) => {
   const { langCode, setLanguage, allLanguages, t } = useLanguage();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [managerName, setManagerName] = useState('');
@@ -142,18 +142,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handlePasswordReset = async () => {
+  const handlePasswordReset = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setError(null);
     setInfoMsg(null);
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setError('Enter your email address above first, then click "Forgot password?".');
+      setError('Enter the email address connected to your account to receive a reset link.');
       return;
     }
     setBusy('reset');
     try {
       await sendPasswordResetEmail(auth, trimmedEmail);
-      setInfoMsg(`Password reset email sent to ${trimmedEmail}. Check your inbox or spam folder.`);
+      setInfoMsg(
+        `Reset link sent to ${trimmedEmail}! Open the email (check Spam/Promotions if needed) and choose a new password in seconds.`
+      );
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -366,6 +369,76 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </button>
             </div>
 
+            {mode === 'reset' ? (
+              <form onSubmit={(e) => void handlePasswordReset(e)} className="space-y-3">
+                <div className="rounded-lg border border-[#0088FF]/35 bg-[#0088FF]/10 p-3 space-y-1">
+                  <div className="text-xs font-semibold text-white">Simple Password Recovery</div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Enter your account email and we will send a 1-click reset link right away. If you
+                    registered with Google, simply tap &ldquo;Continue with Google&rdquo; above — no
+                    password needed.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    {t.emailLabel}
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="manager@clublegacy.com"
+                      className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0B1117] border border-slate-700 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 leading-relaxed"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                {infoMsg && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 leading-relaxed"
+                  >
+                    {infoMsg}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                      setInfoMsg(null);
+                    }}
+                    className="px-3.5 py-2.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-200 transition-colors"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy !== null}
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-[#0088FF] hover:bg-[#1A9BFF] text-white disabled:opacity-50 font-bold text-xs sm:text-sm transition-colors"
+                  >
+                    {busy === 'reset' ? 'Sending link...' : 'Send Recovery Link'}
+                  </button>
+                </div>
+              </form>
+            ) : (
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               {mode === 'register' && (
                 <div>
@@ -413,7 +486,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void handlePasswordReset()}
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setInfoMsg(null);
+                      }}
                       className="text-[11px] text-[#38BDF8] hover:underline disabled:opacity-50"
                     >
                       Forgot password?
@@ -465,6 +542,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   : t.signInAction}
               </button>
             </form>
+            )}
 
             {/* Referral Welcome Notice when arriving via Invite Link */}
             {pendingReferralCode && (

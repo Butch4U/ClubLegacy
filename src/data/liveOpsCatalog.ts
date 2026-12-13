@@ -109,22 +109,35 @@ export const REGIONAL_ZONES: RegionalZone[] = [
   },
 ];
 
-export function detectUserRegion(): RegionalZoneId {
-  try {
-    const offsetHours = -new Date().getTimezoneOffset() / 60;
-    if (offsetHours >= 6) return 'asia_pacific';
-    if (offsetHours >= 2) return 'eu_east';
-    if (offsetHours >= 1) return 'eu_central';
-    if (offsetHours >= -1) return 'eu_west';
-    if (offsetHours >= -6) return 'us_east';
-    return 'us_west';
-  } catch {
-    return 'eu_east';
+/**
+ * Deterministic team-location -> regional server zone mapping.
+ * Never uses device GPS/geolocation; league & region come solely from the chosen Team Location.
+ */
+export function getRegionForCountry(countryId?: string): RegionalZoneId {
+  switch (countryId) {
+    case 'england':
+      return 'eu_west';
+    case 'estonia':
+    case 'finland':
+    case 'sweden':
+    case 'norway':
+      return 'eu_east';
+    case 'spain':
+    case 'germany':
+    case 'italy':
+    case 'france':
+      return 'eu_central';
+    default:
+      return 'eu_central';
   }
 }
 
+export function detectUserRegion(countryId?: string): RegionalZoneId {
+  return getRegionForCountry(countryId);
+}
+
 export function getRegionalZone(id?: RegionalZoneId): RegionalZone {
-  const target = id ?? detectUserRegion();
+  const target = id ?? 'eu_central';
   return REGIONAL_ZONES.find((r) => r.id === target) ?? REGIONAL_ZONES[0];
 }
 
@@ -930,7 +943,7 @@ export function buildSeasonRecap(career: CareerState, club: Club, rank: number):
     achievements.push('Completed a full 1-month competitive season and gained valuable squad XP.');
   }
   if (failures.length === 0) {
-    failures.push('No major failures this month — keep pushing your squad and campus to Level 10!');
+    failures.push('No major failures this month — keep pushing your squad and campus toward Level 20!');
   }
 
   let grade: SeasonRecapData['grade'] = 'C';

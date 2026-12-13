@@ -129,15 +129,15 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
               </span>
               <HelpTip
                 title="Monthly GOAT League"
-                text="Play up to 6 GOAT matches per day inside your 100-team monthly group. Scoring goals climbs the standings — finishing Top 10 unlocks cash rewards, rare badges, and an elite Stadium Sponsor allowing up to €105 VIP tickets."
+                text="GOAT League is the only competition where you pick and challenge a chosen opponent on demand. Play up to 10 daily opponents within ±10 OVR of your club inside your 100-team monthly group. Scoring goals climbs the standings — finishing Top 10 unlocks cash rewards, rare badges, and an elite Stadium Sponsor allowing up to €105 VIP tickets."
               />
             </div>
 
             <h3 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
-              6 Daily Opponents · Top 10 Win Cash, Special Stadium Sponsor &amp; Rare Badges
+              10 Daily Opponents (±10 OVR) · Challenge Any Rival On Demand
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Every month you enter a fresh {GOAT_GROUP_SIZE}-team GOAT group matched by manager skill. Top 10 goalscorers unlock an exclusive <strong className="text-amber-300">GOAT Stadium Sponsor</strong> in Campus &amp; Finance (higher VIP ticket pricing up to €105).
+              Unlike scheduled live Local League, Champions League &amp; Cup fixtures, GOAT League lets you directly challenge up to <strong className="text-white">10 chosen opponents daily</strong> within <strong className="text-[#38BDF8]">±10 OVR</strong> of your squad. Top 10 goalscorers unlock an exclusive <strong className="text-amber-300">GOAT Stadium Sponsor</strong> in Campus &amp; Finance (higher VIP ticket pricing up to €105).
             </p>
           </div>
 
@@ -171,13 +171,13 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
         </div>
       </section>
 
-      {/* 6 DAILY OPPONENTS SECTION */}
+      {/* 10 DAILY OPPONENTS SECTION */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Flame className="w-4 h-4 text-[#FF2800]" />
             <h4 className="text-sm font-bold text-white uppercase tracking-wider">
-              Today&apos;s 6 GOAT Opponents
+              Today&apos;s {GOAT_DAILY_MATCH_LIMIT} GOAT Opponents (±10 OVR · Pick &amp; Challenge)
             </h4>
           </div>
           <span className="text-xs font-mono text-[#38BDF8]">
@@ -256,7 +256,7 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
                   ) : (
                     <>
                       <Swords className="w-3.5 h-3.5" />
-                      <span>Kick Off GOAT Match</span>
+                      <span>Challenge Team</span>
                     </>
                   )}
                 </button>
@@ -437,7 +437,7 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
                   +{tier.boostShots} Boosts · -{tier.campusUpgradeDiscountPct}% Campus
                 </div>
                 <div className="text-[9px] font-mono text-slate-300 truncate">
-                  ★ {tier.rareEmblem ? RARE_EMBLEM_LABELS[tier.rareEmblem] : 'Rare Emblem'}
+                  ★ {tier.rareEmblem ? RARE_EMBLEM_LABELS[tier.rareEmblem] : 'Rare Badge'}
                 </div>
               </div>
             ))}
@@ -473,7 +473,7 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
             <Sparkles className="w-4 h-4 text-[#38BDF8] shrink-0" />
             <span>
               Score <strong className="text-white">25+ GOAT goals</strong> this month to also unlock the ultra-rare{' '}
-              <strong className="text-[#38BDF8]">Titan Wing</strong> emblem for your Logo Maker Kit!
+              <strong className="text-[#38BDF8]">Titan Wing</strong> badge for your Club Badge Maker!
             </span>
           </div>
 
@@ -513,7 +513,7 @@ export const GoatLeaguePanel: React.FC<GoatLeaguePanelProps> = ({
               </span>
               <span className="inline-flex items-center gap-1">
                 <Shield className="w-3 h-3 text-[#38BDF8]" />
-                Separate Standard &amp; Pro pools
+                ±10 OVR Fair Matchmaking
               </span>
               <span className="inline-flex items-center gap-1">
                 <Award className="w-3 h-3 text-[#FF5733]" />

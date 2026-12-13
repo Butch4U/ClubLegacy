@@ -1,6 +1,7 @@
 import { Club, FacilityKey } from '../types/game';
 
 export const RETIRE_AGE = 32;
+export const MAX_SELLABLE_AGE = 31; // Players over 31 (age 32+) retire at season end and cannot be sold
 export const TRANSFER_SELLER_SHARE = 1.0; // Seller receives 100% of the transfer auction sale
 export const AUCTION_CYCLE_SECONDS = 240; // Transfer auction resets every 4 minutes with fresh players
 export const AUCTION_CYCLE_MS = AUCTION_CYCLE_SECONDS * 1000;
@@ -9,7 +10,25 @@ export const AUCTION_EXTENSION_WINDOW_MS = AUCTION_EXTENSION_WINDOW_SECONDS * 10
 export const AUCTION_EXTENSION_RESET_SECONDS = 10; // New bid in last 10s resets countdown to 00:10
 export const AUCTION_EXTENSION_RESET_MS = AUCTION_EXTENSION_RESET_SECONDS * 1000;
 export const AUCTION_MAX_EXTENSIONS = 30; // Safety cap on consecutive soft-close extensions
-export const MAX_FACILITY_LEVEL = 10;
+export const MAX_FACILITY_LEVEL = 20; // Extended +10 building levels (Lv.1 -> Lv.20)
+export const DAILY_INCOME_MULTIPLIER = 2.04; // Daily club commercial & campus revenue multiplier
+export const BUILDING_LEVEL_INCOME_GROWTH = 1.2; // Every new building level gives +20% more income
+
+export function getBuildingLevelIncomeMultiplier(level: number): number {
+  const safeLvl = Math.max(1, Math.min(MAX_FACILITY_LEVEL, Math.round(level)));
+  return Math.pow(BUILDING_LEVEL_INCOME_GROWTH, safeLvl - 1);
+}
+
+export const FACILITY_DAILY_BASE_INCOME: Record<FacilityKey, number> = {
+  stadiumLevel: 80_000,
+  trainingLevel: 40_000,
+  academyLevel: 40_000,
+  medicalLevel: 35_000,
+  parkingLevel: 45_000,
+  foodCourtLevel: 60_000,
+  merchStoreLevel: 75_000,
+  museumLevel: 65_000,
+};
 
 export interface FacilityBlueprint {
   key: FacilityKey;
@@ -41,28 +60,35 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Main Stadium',
     mapLabel: 'STADIUM',
     description:
-      'Expands matchday seating, executive boxes, and home crowd win-chance advantage.',
+      'Expands matchday seating, executive boxes, and home crowd win-chance advantage (up to Lv.20).',
     baseUpgradeCost: 2_600_000,
     maintenanceCostBase: 420_000,
     mapX: 46,
     mapY: 57,
-    financialValueAtLevel: (lvl) =>
-      `${(10_000 + lvl * 6_500).toLocaleString()} seats · ~€${(((10_000 + lvl * 6_500) * 32) / 1_000_000).toFixed(2)}M gate/match`,
+    financialValueAtLevel: (lvl) => {
+      const seats = 10_000 + lvl * 6_500;
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      const gateM = (seats * 32 * mult * DAILY_INCOME_MULTIPLIER) / 1_000_000;
+      return `${seats.toLocaleString()} seats · ~€${gateM.toFixed(2)}M gate/match`;
+    },
     perkAtLevel: (lvl) =>
-      `+${(lvl * 0.35 + 3.5).toFixed(1)}% max home crowd boost & higher fair ticket ceiling`,
+      `+${Math.min(9.5, lvl * 0.25 + 3.5).toFixed(1)}% max home crowd boost & higher fair ticket ceiling`,
   },
   {
     key: 'trainingLevel',
     title: 'Training Center',
     mapLabel: 'TRAINING CENTER',
     description:
-      'Boosts daily squad XP gain, match sharpness, and player market valuation.',
+      'Boosts daily squad XP gain, match sharpness, and player market valuation (up to Lv.20).',
     baseUpgradeCost: 2_100_000,
     maintenanceCostBase: 310_000,
     mapX: 64,
     mapY: 46,
-    financialValueAtLevel: (lvl) =>
-      `+${lvl * 15}% XP · +€${(lvl * 0.45).toFixed(1)}M squad value growth/mo`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.trainingLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
+      return `+${lvl * 15}% XP · +€${dailyK.toLocaleString()}K/day income`;
+    },
     perkAtLevel: (lvl) => `Accelerates player OVR level-ups by +${lvl * 15}% every session`,
   },
   {
@@ -70,13 +96,16 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Youth Facility',
     mapLabel: 'YOUTH FACILITY',
     description:
-      'Develops high-potential homegrown prodigies for your first team or live auction profits.',
+      'Develops high-potential homegrown prodigies for your first team or live auction profits (up to Lv.20).',
     baseUpgradeCost: 1_900_000,
     maintenanceCostBase: 270_000,
     mapX: 46,
     mapY: 22,
-    financialValueAtLevel: (lvl) =>
-      `Base POT ${74 + lvl * 2}+ · ~€${(1.5 + lvl * 1.15).toFixed(1)}M prodigy valuation`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.academyLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
+      return `Base POT ${Math.min(98, 74 + Math.round(lvl * 1.2))}+ · +€${dailyK.toLocaleString()}K/day income`;
+    },
     perkAtLevel: (lvl) => `+${lvl * 2} base Academy rating & faster youth graduation`,
   },
   {
@@ -84,13 +113,16 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Treatment Wing',
     mapLabel: 'TREATMENT WING',
     description:
-      'Cuts injury layoffs and accelerates between-match stamina recovery across your squad.',
+      'Cuts injury layoffs and accelerates between-match stamina recovery across your squad (up to Lv.20).',
     baseUpgradeCost: 1_650_000,
     maintenanceCostBase: 240_000,
     mapX: 74,
     mapY: 32,
-    financialValueAtLevel: (lvl) =>
-      `+${lvl * 4}% stamina recovery · saves ~€${lvl * 180}K/mo in rotation`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.medicalLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
+      return `+${Math.min(80, lvl * 4)}% stamina recovery · +€${dailyK.toLocaleString()}K/day income`;
+    },
     perkAtLevel: (lvl) => `Reduces matchday injury duration & fatigue drain (Tier ${lvl})`,
   },
   {
@@ -98,13 +130,15 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Parking Complex',
     mapLabel: 'PARKING',
     description:
-      'Expands stadium access lanes, lifting matchday crowd attendance and parking revenue.',
+      'Expands stadium access lanes, lifting matchday crowd attendance and parking revenue (up to Lv.20).',
     baseUpgradeCost: 1_150_000,
     maintenanceCostBase: 190_000,
     mapX: 16,
     mapY: 64,
-    financialValueAtLevel: (lvl) =>
-      `€${(1.8 + lvl * 1.4).toFixed(2)}/fan · +${(lvl - 1) * 4}% stadium fill demand`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      return `€${(3.2 * mult * DAILY_INCOME_MULTIPLIER).toFixed(2)}/fan · +${(lvl - 1) * 4}% stadium fill demand`;
+    },
     perkAtLevel: (lvl) => `Higher attendance even at premium ticket prices (+${(lvl - 1) * 4}%)`,
   },
   {
@@ -112,13 +146,16 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Food Zone',
     mapLabel: 'FOOD ZONE',
     description:
-      'Concourse hospitality plazas and dining stalls generating reliable home matchday cash.',
+      'Concourse hospitality plazas and dining stalls generating reliable home matchday cash (up to Lv.20).',
     baseUpgradeCost: 1_350_000,
     maintenanceCostBase: 220_000,
     mapX: 25,
     mapY: 81,
-    financialValueAtLevel: (lvl) =>
-      `€${(4 + lvl * 3.4).toFixed(2)}/fan · ~€${Math.round(lvl * 95)}K extra/home match`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.foodCourtLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
+      return `€${(7.4 * mult * DAILY_INCOME_MULTIPLIER).toFixed(2)}/fan · +€${dailyK.toLocaleString()}K/day income`;
+    },
     perkAtLevel: (lvl) => `Concourse dining & VIP lounges active (Tier ${lvl})`,
   },
   {
@@ -126,13 +163,15 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Fan Club & Merch Store',
     mapLabel: 'FAN CLUB',
     description:
-      'Flagship jersey & scarf megastore — top commercial earner and fanbase expansion engine.',
+      'Flagship jersey & scarf megastore — top commercial earner and fanbase expansion engine (up to Lv.20).',
     baseUpgradeCost: 1_550_000,
     maintenanceCostBase: 250_000,
     mapX: 69,
     mapY: 75,
-    financialValueAtLevel: (lvl) =>
-      `€${(3.8 + lvl * 4.6).toFixed(2)}/fan merch · +${lvl * 95} new fans per win`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      return `€${(8.4 * mult * DAILY_INCOME_MULTIPLIER).toFixed(2)}/fan merch · +${lvl * 95} new fans per win`;
+    },
     perkAtLevel: (lvl) => `Boosts kit sales, club loyalty, and supporter growth (Tier ${lvl})`,
   },
   {
@@ -140,13 +179,15 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     title: 'Club Museum',
     mapLabel: 'MUSEUM',
     description:
-      'Heritage trophy hall, interactive legends gallery, and stadium tours generating guaranteed income every home match.',
+      'Heritage trophy hall, interactive legends gallery, and stadium tours generating daily & matchday cash (up to Lv.20).',
     baseUpgradeCost: 1_450_000,
     maintenanceCostBase: 215_000,
     mapX: 22,
     mapY: 36,
-    financialValueAtLevel: (lvl) =>
-      `€${Math.round(85 + lvl * 95)}K base + €45K/trophy · +${lvl * 65} fans/win`,
+    financialValueAtLevel: (lvl) => {
+      const mult = getBuildingLevelIncomeMultiplier(lvl);
+      return `€${Math.round(180 * mult * DAILY_INCOME_MULTIPLIER).toLocaleString()}K base + €54K/trophy · +${lvl * 65} fans/win`;
+    },
     perkAtLevel: (lvl) =>
       `Year-round stadium tour & trophy exhibit tourism income (Tier ${lvl})`,
   },
@@ -178,16 +219,41 @@ export function getOverallCampusRating(club: Club): number {
 }
 
 /**
+ * Daily income contributed by a single club building.
+ * Every new level increases that building's income by +20% (1.2^(level - 1)).
+ */
+export function calculateBuildingDailyIncome(
+  club: Club,
+  key: FacilityKey,
+  trophiesCount = 0
+): number {
+  const level = getFacilityLevel(club, key);
+  const condEff = 0.5 + 0.5 * (getFacilityCondition(club, key) / 100);
+  const base = FACILITY_DAILY_BASE_INCOME[key] ?? 40_000;
+  const trophyBonus = key === 'museumLevel' ? trophiesCount * 22_000 : 0;
+  return (base * getBuildingLevelIncomeMultiplier(level) + trophyBonus) * condEff * DAILY_INCOME_MULTIPLIER;
+}
+
+/**
+ * Daily commercial & campus club income.
+ * Every building level (Lv.1..20) yields +20% more income, scaled by condition, fan count, and trophies.
+ */
+export function calculateDailyClubIncome(club: Club, trophiesCount = 0): number {
+  const avgCondEff = 0.5 + 0.5 * (getAverageCampusCondition(club) / 100);
+  const buildingsDaily = FACILITY_KEYS.reduce(
+    (sum, key) => sum + calculateBuildingDailyIncome(club, key, trophiesCount),
+    0
+  );
+  const fanBonus = Math.round((club.fanCount ?? 12_500) * 6.5);
+  const baseClubDaily = (120_000 + fanBonus) * avgCondEff * DAILY_INCOME_MULTIPLIER;
+  const totalDaily = buildingsDaily + baseClubDaily;
+  return Math.max(425_000, Math.round(totalDaily / 5_000) * 5_000);
+}
+
+/**
  * Upgrade duration in hours when upgrading FROM `currentLevel` TO `currentLevel + 1`:
- * - Lv1 -> Lv2: 2h
- * - Lv2 -> Lv3: 6h
- * - Lv3 -> Lv4: 12h
- * - Lv4 -> Lv5: 24h (from Level 5 onward starts at 24 hours!)
- * - Lv5 -> Lv6: 36h (1.5 days)
- * - Lv6 -> Lv7: 48h (2 days)
- * - Lv7 -> Lv8: 60h (2.5 days)
- * - Lv8 -> Lv9: 72h (3 days)
- * - Lv9 -> Lv10: 96h (4 days)
+ * - Lv1 -> Lv2: 2h ... Lv9 -> Lv10: 96h (4 days)
+ * - Lv10 -> Lv20: smooth +12h step per tier up to 216h (9 days), speedable via -6h videos
  */
 export function getUpgradeDurationHours(currentLevel: number): number {
   const targetLevel = currentLevel + 1;
@@ -208,8 +274,12 @@ export function getUpgradeDurationHours(currentLevel: number): number {
       return 60;
     case 9:
       return 72;
-    default:
+    case 10:
       return 96;
+    default: {
+      const extraTiers = Math.max(1, targetLevel - 10);
+      return Math.min(216, 96 + extraTiers * 12);
+    }
   }
 }
 
@@ -222,7 +292,13 @@ export function formatDurationHours(hours: number): string {
 
 export function getFacilityUpgradeCost(key: FacilityKey, currentLevel: number): number {
   const bp = getFacilityBlueprint(key);
-  return Math.round((bp.baseUpgradeCost * Math.pow(1.42, currentLevel - 1)) / 50_000) * 50_000;
+  if (currentLevel <= 9) {
+    return Math.round((bp.baseUpgradeCost * Math.pow(1.42, currentLevel - 1)) / 50_000) * 50_000;
+  }
+  // Smooth, balanced curve for Lv.10 -> Lv.20 so high-tier buildings remain achievable
+  const lv10Base = bp.baseUpgradeCost * Math.pow(1.42, 8);
+  const extraSteps = currentLevel - 9;
+  return Math.round((lv10Base * Math.pow(1.18, extraSteps)) / 100_000) * 100_000;
 }
 
 /** Number of sponsor videos needed to start an upgrade for free instead of cash */
@@ -231,7 +307,10 @@ export function getVideosNeededForUpgrade(currentLevel: number): number {
   if (targetLevel <= 3) return 1;
   if (targetLevel <= 5) return 2;
   if (targetLevel <= 7) return 3;
-  return 4;
+  if (targetLevel <= 10) return 4;
+  if (targetLevel <= 14) return 5;
+  if (targetLevel <= 17) return 6;
+  return 7;
 }
 
 /** Cash cost to restore an individual building back to 100% condition */
@@ -243,7 +322,7 @@ export function getFacilityMaintenanceCost(
   if (currentCondition >= 100) return 0;
   const bp = getFacilityBlueprint(key);
   const missingFraction = (100 - currentCondition) / 100;
-  const levelMultiplier = 1 + (currentLevel - 1) * 0.25;
+  const levelMultiplier = 1 + (currentLevel - 1) * 0.22;
   return Math.max(
     15_000,
     Math.round((bp.maintenanceCostBase * levelMultiplier * missingFraction) / 5_000) * 5_000

@@ -30,9 +30,14 @@ import {
   getActiveBiWeeklyEvent,
   getDailyVideosRemaining,
   getDailyVideosUsed,
-  getFixtureRegionalSchedule,
   getRegionalZone,
 } from '../data/liveOpsCatalog';
+import {
+  formatFixtureNextTime,
+  formatKickoffCountdown,
+  getNextUpcomingOfficialFixtures,
+  isFixtureKickoffReached,
+} from '../data/onlineScheduleEngine';
 import {
   fetchLocalizedPlayPrices,
   isGooglePlayDigitalGoodsAvailable,
@@ -117,7 +122,10 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
   const videosRemaining = getDailyVideosRemaining(career, nowMs);
   const midnightCountdown = formatMidnightResetCountdown(nowMs);
   const activeZone = getRegionalZone(career.regionId);
-  const nextMatchSchedule = getFixtureRegionalSchedule(career.currentRound, career.regionId);
+  const nextOfficialFixture = useMemo(
+    () => getNextUpcomingOfficialFixtures(career)[0] ?? null,
+    [career]
+  );
   const playBillingBridgeReady = isGooglePlayDigitalGoodsAvailable();
   const activeAdLabel = getAdProviderLabel(detectActiveAdProvider());
 
@@ -591,31 +599,31 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-bold text-white">
                       <Globe className="w-4 h-4 text-[#38BDF8]" />
-                      <span>Local Timezone &amp; Next Match</span>
+                      <span>Next Scheduled Match</span>
                     </div>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#0088FF]/20 text-[#38BDF8]">
                       {activeZone.serverCode}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-300">
-                    Your next scheduled match kicks off on{' '}
-                    <strong className="text-[#38BDF8] font-mono">
-                      Day {nextMatchSchedule.dayIndex} at {nextMatchSchedule.kickoffLocal}
-                    </strong>{' '}
-                    your local time.
-                  </p>
-                  <select
-                    aria-label="Select Regional Timezone Server"
-                    value={activeZone.id}
-                    onChange={(e) => onChangeRegion(e.target.value as RegionalZoneId)}
-                    className="w-full h-9 px-3 rounded-lg bg-[#060B16] border border-[#1B2D52] text-xs text-white focus:outline-none focus:border-[#0088FF]"
-                  >
-                    {REGIONAL_ZONES.map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.serverCode} · {z.name} ({z.utcLabel})
-                      </option>
-                    ))}
-                  </select>
+                  {nextOfficialFixture ? (
+                    <div className="space-y-1">
+                      <p className="text-xs text-slate-200">
+                        Next match:{' '}
+                        <strong className="text-[#38BDF8] font-mono">
+                          {formatFixtureNextTime(nextOfficialFixture, nowMs)}
+                        </strong>
+                      </p>
+                      <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        {isFixtureKickoffReached(nextOfficialFixture, nowMs)
+                          ? 'Live now'
+                          : `Starts in ${formatKickoffCountdown(nextOfficialFixture.scheduledKickoffMs, nowMs)}`}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">
+                      All fixtures for this season are complete.
+                    </p>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-[#1B2D52] bg-[#0D1629] p-4 space-y-2">

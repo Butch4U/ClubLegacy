@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
+  BellOff,
   Binoculars,
   Building2,
   Calendar,
@@ -53,6 +55,12 @@ import {
   getDailyVideosUsed,
   getFixtureRegionalSchedule,
 } from '../data/liveOpsCatalog';
+import {
+  formatFixtureNextTime,
+  formatKickoffCountdown,
+  getNextUpcomingOfficialFixtures,
+  isFixtureKickoffReached,
+} from '../data/onlineScheduleEngine';
 import { ActiveTab, CareerState, Fixture, InboxMessage } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 import { HelpTip } from './HelpTip';
@@ -77,6 +85,9 @@ interface OverviewHubProps {
   onOpenLogoMaker?: () => void;
   onOpenKitDesigner?: () => void;
   onOpenGoatLeague?: () => void;
+  matchNotificationsEnabled?: boolean;
+  onToggleMatchNotifications?: () => void;
+  onStartTournamentMatch?: (fixture: Fixture) => void;
 }
 
 export const OverviewHub: React.FC<OverviewHubProps> = ({
@@ -97,6 +108,9 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
   onOpenLogoMaker,
   onOpenKitDesigner,
   onOpenGoatLeague,
+  matchNotificationsEnabled = false,
+  onToggleMatchNotifications,
+  onStartTournamentMatch,
 }) => {
   const userClub = career.clubs.find((c) => c.id === career.userClubId)!;
   const leagueLabel = career.leagueName ?? 'Continental Premier';
@@ -112,6 +126,24 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
     nextLeagueFixture?.round ?? career.currentRound,
     career.regionId
   );
+  const nextCupOrClFixture = useMemo(() => {
+    const upcoming = getNextUpcomingOfficialFixtures(career);
+    return upcoming.find((f) => f.competition === 'Champions' || f.competition === 'Cup') ?? null;
+  }, [career]);
+  const nextCupOrClLabel = useMemo(() => {
+    if (!nextCupOrClFixture || !career.tournaments) return null;
+    const pool =
+      nextCupOrClFixture.competition === 'Champions'
+        ? career.tournaments.championsClubs
+        : career.tournaments.cupClubs;
+    const oppId =
+      nextCupOrClFixture.homeClubId === userClub.id
+        ? nextCupOrClFixture.awayClubId
+        : nextCupOrClFixture.homeClubId;
+    const oppName = pool.find((c) => c.id === oppId)?.name ?? 'Rival Club';
+    const compName = nextCupOrClFixture.competition === 'Champions' ? 'Champions League' : 'National Cup';
+    return { compName, oppName };
+  }, [nextCupOrClFixture, career.tournaments, userClub.id]);
 
   const ambition = getAmbitionById(userClub.ambitionId);
   const ambitionDone = ambition
@@ -383,6 +415,39 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
             </span>
             <span>Season Report</span>
           </button>
+
+          {onToggleMatchNotifications && (
+            <button
+              type="button"
+              onClick={onToggleMatchNotifications}
+              aria-pressed={matchNotificationsEnabled}
+              title={
+                matchNotificationsEnabled
+                  ? 'Match kickoff notifications are ON — click to turn OFF'
+                  : 'Match kickoff notifications are OFF — click to turn ON'
+              }
+              className={`h-9 px-2.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                matchNotificationsEnabled
+                  ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : 'border-[#1B2D52] bg-[#0D1629] text-slate-300 hover:border-[#0088FF]'
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full border flex items-center justify-center ${
+                  matchNotificationsEnabled
+                    ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-300'
+                    : 'bg-slate-800/80 border-slate-700 text-slate-400'
+                }`}
+              >
+                {matchNotificationsEnabled ? (
+                  <Bell className="w-3.5 h-3.5" />
+                ) : (
+                  <BellOff className="w-3.5 h-3.5" />
+                )}
+              </span>
+              <span>{matchNotificationsEnabled ? 'Match Alerts: ON' : 'Match Alerts: OFF'}</span>
+            </button>
+          )}
         </div>
 
         {/* Live News Ticker + Calendar/Boost Right Buttons */}
@@ -529,18 +594,29 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
                       <span>Tactics</span>
                       <Sliders className="w-3.5 h-3.5 text-[#38BDF8]" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartMatch(nextLeagueFixture)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center justify-between shadow-md shadow-[#FF2800]/25 transition-colors"
-                    >
-                      <span>Kick Off</span>
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    </button>
+                    {isFixtureKickoffReached(nextLeagueFixture, nowMs) ? (
+                      <button
+                        type="button"
+                        onClick={() => onStartMatch(nextLeagueFixture)}
+                        className="w-full px-3 py-2 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center justify-between shadow-md shadow-[#FF2800]/25 transition-colors"
+                      >
+                        <span>Watch Live</span>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                    ) : (
+                      <div className="w-full px-3 py-1.5 rounded-lg border border-[#0088FF]/40 bg-[#060B16]/90 text-left">
+                        <div className="text-[10px] font-mono text-[#38BDF8] font-bold uppercase leading-tight">
+                          {formatFixtureNextTime(nextLeagueFixture, nowMs)}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 tabular-nums leading-tight mt-0.5">
+                          Starts in {formatKickoffCountdown(nextLeagueFixture.scheduledKickoffMs, nowMs)}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Bottom Match Meta Strip (Competition / Round / Stadium / Friendly) */}
+                {/* Bottom Match Meta Strip (Competition / Round / Next Match Time / Stadium) */}
                 <div className="relative z-10 pt-2.5 border-t border-[#1B2D52]/90 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
                   <div className="flex flex-wrap items-center gap-3 font-mono">
                     <span className="inline-flex items-center gap-1.5 text-[#38BDF8] font-semibold">
@@ -553,22 +629,37 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 text-slate-200 font-semibold">
                       <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
-                      Next Match: Day {nextSchedule.dayIndex} · {nextSchedule.kickoffLocal} Local
+                      Next Match: {formatFixtureNextTime(nextLeagueFixture, nowMs)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLiveOps('shop')}
-                      title="Change your local timezone server"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0088FF]/15 border border-[#0088FF]/40 text-[#38BDF8] hover:bg-[#0088FF]/25 transition-colors"
-                    >
-                      <Globe className="w-3 h-3" />
-                      <span>{nextSchedule.region.serverCode}</span>
-                    </button>
                     <span className="inline-flex items-center gap-1 text-slate-400 truncate max-w-[160px]">
                       <MapPin className="w-3.5 h-3.5 text-[#FF5733] shrink-0" />
                       <span className="truncate">{homeClub.stadiumName}</span>
                     </span>
                   </div>
+
+                  {nextCupOrClFixture && nextCupOrClLabel && onStartTournamentMatch && (
+                    <div className="w-full order-last mt-1 pt-2 border-t border-[#1B2D52]/70 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-amber-200">
+                        ★ Next {nextCupOrClLabel.compName} ({nextCupOrClFixture.stageLabel}): vs{' '}
+                        <strong className="text-white">{nextCupOrClLabel.oppName}</strong> ·{' '}
+                        {formatFixtureNextTime(nextCupOrClFixture, nowMs)}
+                      </span>
+                      {isFixtureKickoffReached(nextCupOrClFixture, nowMs) ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartTournamentMatch(nextCupOrClFixture)}
+                          className="px-2.5 py-1 rounded-lg bg-[#0088FF] hover:bg-[#38BDF8] text-slate-950 font-bold text-[11px] flex items-center gap-1 transition-colors"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>Watch Live</span>
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#060B16] border border-[#1B2D52] font-mono text-[10px] text-[#38BDF8] tabular-nums">
+                          Starts in {formatKickoffCountdown(nextCupOrClFixture.scheduledKickoffMs, nowMs)}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-2">
                     <button

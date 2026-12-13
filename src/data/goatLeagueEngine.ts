@@ -361,10 +361,10 @@ export function buildFullOnlineLeagueStandings(params: {
 }
 
 // ============================================================
-// 3. MONTHLY GOAT LEAGUE (100 TEAMS/GROUP · 6 OPPONENTS/DAY · TOP-10 GOALS)
+// 3. MONTHLY GOAT LEAGUE (100 TEAMS/GROUP · 10 OPPONENTS/DAY · ±10 OVR · TOP-10 GOALS)
 // ============================================================
 export const GOAT_GROUP_SIZE = 100;
-export const GOAT_DAILY_MATCH_LIMIT = 6;
+export const GOAT_DAILY_MATCH_LIMIT = 10;
 
 export interface GoatRewardTier {
   rank: number;
@@ -434,7 +434,7 @@ export interface GoatGroupMember {
 }
 
 export interface GoatDailyOpponent {
-  slotIndex: number; // 1..6
+  slotIndex: number; // 1..10
   member: GoatGroupMember;
   playedToday: boolean;
   tacticalStyleLabel: string;
@@ -539,8 +539,8 @@ export function buildGoatGroupLeaderboard(params: {
 }): GoatGroupMember[] {
   const { career, userClub, goatState, realOnlineEntries, currentUserUid, nowMs = Date.now() } = params;
   const userOvr = Math.round(getClubAverageRating(userClub));
-  const minOvr = Math.max(58, userOvr - 5);
-  const maxOvr = Math.min(95, minOvr + 10); // Strictly <=10 OVR spread
+  const minOvr = Math.max(55, userOvr - 10);
+  const maxOvr = Math.min(99, userOvr + 10); // Strictly ±10 OVR around user club OVR
   const userSkill = computeManagerSkillRating(career, userClub);
 
   const dayOfMonth = Math.max(1, new Date(nowMs).getDate());
@@ -581,7 +581,7 @@ export function buildGoatGroupLeaderboard(params: {
 
     const clampedOvr = Math.max(minOvr, Math.min(maxOvr, Math.round(entry.clubOvr)));
     const rng = seededRandom(hashString(`goat_peer_${goatState.monthKey}_${entry.uid}`));
-    const played = Math.max(entry.played, Math.min(6 * dayOfMonth, Math.round(effectiveActivityScale * (1.8 + rng() * 1.4))));
+    const played = Math.max(entry.played, Math.min(GOAT_DAILY_MATCH_LIMIT * dayOfMonth, Math.round(effectiveActivityScale * (1.8 + rng() * 1.4))));
     const gf = Math.max(entry.goalsFor, Math.round(played * (1.2 + rng() * 1.15)));
     const ga = Math.max(entry.goalsAgainst, Math.round(played * (0.9 + rng() * 0.9)));
     const wins = Math.min(played, Math.max(entry.won, Math.round(played * (0.35 + rng() * 0.35))));
@@ -627,9 +627,9 @@ export function buildGoatGroupLeaderboard(params: {
     const ovr = Math.max(minOvr, Math.min(maxOvr, Math.round(minOvr + rng() * (maxOvr - minOvr))));
     const skill = Math.max(650, Math.min(1980, userSkill + Math.round((rng() - 0.5) * 240)));
 
-    // Realistic distribution across 100 teams so top attackers score briskly while user can break Top 10 / Top 3 with 6 matches/day!
+    // Realistic distribution across 100 teams so top attackers score briskly while user can break Top 10 / Top 3 with 10 matches/day!
     const tierFactor = members.length <= 6 ? 1.36 : members.length <= 20 ? 1.12 : 0.76 + rng() * 0.42;
-    const played = Math.max(2, Math.min(dayOfMonth * 6, Math.round(effectiveActivityScale * (1.4 + rng() * 1.5))));
+    const played = Math.max(2, Math.min(dayOfMonth * GOAT_DAILY_MATCH_LIMIT, Math.round(effectiveActivityScale * (1.4 + rng() * 1.5))));
     const goalsFor = Math.max(1, Math.round(played * (0.95 + rng() * 0.95) * tierFactor));
     const goalsAgainst = Math.max(1, Math.round(played * (0.85 + rng() * 0.9)));
     const wins = Math.min(played, Math.round(played * (0.3 + rng() * 0.42)));
@@ -703,8 +703,9 @@ export function getUserGoatRank(params: {
 }
 
 /**
- * Picks 6 distinct daily opponents from the user's 100-team monthly GOAT group.
- * Matched primarily by manager skill rating within the strict <=10 OVR band.
+ * Picks 10 distinct daily opponents from the user's 100-team monthly GOAT group.
+ * Every daily opponent is guaranteed within ±10 OVR of the user's club OVR,
+ * and GOAT League is the only competition where you choose and challenge a team on demand.
  */
 export function buildGoatDailyOpponents(params: {
   goatState: GoatLeagueState;
@@ -714,16 +715,21 @@ export function buildGoatDailyOpponents(params: {
 }): GoatDailyOpponent[] {
   const { goatState, userClub, career, groupMembers } = params;
   const userSkill = computeManagerSkillRating(career, userClub);
-  const candidates = groupMembers.filter((m) => !m.isUser);
+  const userOvr = Math.round(getClubAverageRating(userClub));
+  const minOvr = Math.max(55, userOvr - 10);
+  const maxOvr = Math.min(99, userOvr + 10);
+  const candidates = groupMembers.filter(
+    (m) => !m.isUser && m.clubOvr >= minOvr && m.clubOvr <= maxOvr
+  );
 
-  // Sort by closeness to user's skill rating with a daily seeded shuffle so each day brings 6 fresh, skill-matched rivals
+  // Daily seeded selection across ±10 OVR range so each day brings 10 fresh, skill-matched rivals
   const rng = seededRandom(
     hashString(`goat_daily_${goatState.monthKey}_${goatState.dailyDateKey}_g${goatState.groupNumber}`)
   );
 
   const scored = candidates.map((m) => {
     const skillDiff = Math.abs(m.skillRating - userSkill);
-    const jitter = rng() * 170;
+    const jitter = rng() * 220;
     return { member: m, sortScore: skillDiff + jitter };
   });
   scored.sort((a, b) => a.sortScore - b.sortScore);

@@ -104,7 +104,7 @@ service cloud.firestore {
         && data.referredClub is string && data.referredClub.size() >= 1 && data.referredClub.size() <= 80
         && isValidFriendCode(data.referrerCode)
         && data.matchesWon is number && data.matchesWon >= 0 && data.matchesWon <= 10000
-        && data.campusLevelSum is number && data.campusLevelSum >= 0 && data.campusLevelSum <= 100
+        && data.campusLevelSum is number && data.campusLevelSum >= 0 && data.campusLevelSum <= 200
         && data.clubOvr is number && data.clubOvr >= 0 && data.clubOvr <= 120
         && data.topFourFinished is bool
         && data.createdAt is timestamp
@@ -668,6 +668,7 @@ service cloud.firestore {
         && (
           (incoming().source == 'user'
             && incoming().sellerUid == request.auth.uid
+            && incoming().playerAge <= 31
             && incoming().highestBidderUid == ''
             && incoming().bidCount == 0) ||
           (incoming().source == 'generated'

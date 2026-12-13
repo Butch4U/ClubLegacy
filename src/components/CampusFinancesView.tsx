@@ -33,6 +33,7 @@ import { formatMoney } from '../data/assets';
 import {
   FACILITY_BLUEPRINTS,
   MAX_FACILITY_LEVEL,
+  calculateDailyClubIncome,
   formatDurationHours,
   formatRemainingCountdown,
   getFacilityCondition,
@@ -65,6 +66,7 @@ import {
   FinancialEntry,
 } from '../types/game';
 import { validateCleanText } from '../utils/contentFilter';
+import { ClubCrest } from './ClubCrest';
 import { ClubGroundsMap, VisualGroundZoneKey } from './ClubGroundsMap';
 import { HelpTip } from './HelpTip';
 import { KitPreview } from './KitPreview';
@@ -168,6 +170,11 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
     [club, leaguePos, trophiesCount]
   );
 
+  const dailyClubIncome = useMemo(
+    () => calculateDailyClubIncome(club, trophiesCount),
+    [club, trophiesCount]
+  );
+
   const ticketMatrix = useMemo(
     () => previewTicketPriceMatrix(club, leaguePos, trophiesCount),
     [club, leaguePos, trophiesCount]
@@ -220,14 +227,19 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
     <div className="space-y-5">
       {/* Compact Treasury + Sponsor Video Cash Strip */}
       <section className="rounded-xl border border-[#1B2D52] bg-[#0D1629] p-4 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-mono text-[#38BDF8]">
-            {club.stadiumName} · {club.fanbaseName ?? 'Club Faithful'}
-            {club.activeStadiumSponsor ? ` · ${club.activeStadiumSponsor.name}` : ''}
-          </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
-            Campus &amp; Finance
-          </h2>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="shrink-0 rounded-xl border border-[#0088FF]/45 bg-[#060B16] p-1.5 shadow-md shadow-[#0088FF]/15">
+            <ClubCrest crest={club.crest} size={52} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-mono text-[#38BDF8] truncate">
+              {club.name} · {club.stadiumName}
+              {club.activeStadiumSponsor ? ` · ${club.activeStadiumSponsor.name}` : ''}
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
+              Club Facilities &amp; Finance
+            </h2>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
@@ -239,6 +251,13 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
               }`}
             >
               {formatMoney(club.budget)}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] text-slate-400">Daily Club Income</div>
+            <div className="font-mono text-lg font-bold text-emerald-400 tabular-nums">
+              +{formatMoney(dailyClubIncome)}/day
             </div>
           </div>
 
@@ -439,7 +458,7 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
               </div>
             ) : selectedIsMax ? (
               <div className="py-2.5 px-3 rounded-lg bg-[#0088FF]/15 border border-[#0088FF]/40 text-xs font-mono text-[#38BDF8] text-center">
-                Maximum Facility Level Reached (Lv.10/10)
+                Maximum Facility Level Reached (Lv.{MAX_FACILITY_LEVEL}/{MAX_FACILITY_LEVEL})
               </div>
             ) : (
               <div className="space-y-2">
@@ -752,7 +771,7 @@ export const CampusFinancesView: React.FC<CampusFinancesViewProps> = ({
                     <h3 className="text-sm font-semibold text-white truncate">{fac.title}</h3>
                   </div>
                   <span className="font-mono text-xs font-bold text-[#38BDF8] tabular-nums shrink-0">
-                    Lv.{level}/10
+                    Lv.{level}/{MAX_FACILITY_LEVEL}
                   </span>
                 </div>
 

@@ -201,6 +201,13 @@ export interface ManagerProfile {
   playersLeveledUp: number;
   youthPromoted: number;
   friendliesPlayed: number;
+  earlyRetirements?: number;
+  seasonWins?: number;
+  seasonGoals?: number;
+  seasonCleanSheets?: number;
+  seasonTransfers?: number;
+  seasonLevelUps?: number;
+  seasonEarlyRetirements?: number;
   createdAt: string;
 }
 
@@ -286,14 +293,14 @@ export interface Tactics {
 }
 
 export interface ClubFacilities {
-  stadiumLevel: number; // 1 to 10 (Main Match Pitch & Stands)
-  trainingLevel: number; // 1 to 10 (Training Center)
-  academyLevel: number; // 1 to 10 (Youth Facility)
-  medicalLevel: number; // 1 to 10 (Treatment Wing)
-  parkingLevel?: number; // 1 to 10 (Parking Complex)
-  foodCourtLevel?: number; // 1 to 10 (Food Zone)
-  merchStoreLevel?: number; // 1 to 10 (Fan Club & Merch Store)
-  museumLevel?: number; // 1 to 10 (Club Heritage Museum & Trophy Tours)
+  stadiumLevel: number; // 1 to 20 (Main Match Pitch & Stands)
+  trainingLevel: number; // 1 to 20 (Training Center)
+  academyLevel: number; // 1 to 20 (Youth Facility)
+  medicalLevel: number; // 1 to 20 (Treatment Wing)
+  parkingLevel?: number; // 1 to 20 (Parking Complex)
+  foodCourtLevel?: number; // 1 to 20 (Food Zone)
+  merchStoreLevel?: number; // 1 to 20 (Fan Club & Merch Store)
+  museumLevel?: number; // 1 to 20 (Club Heritage Museum & Trophy Tours)
 }
 
 export type FacilityKey = keyof ClubFacilities;
@@ -406,11 +413,73 @@ export interface Fixture {
   round: number;
   homeClubId: string;
   awayClubId: string;
-  competition: 'League' | 'Cup' | 'Friendly' | 'GOAT';
+  competition: 'League' | 'Champions' | 'Cup' | 'Friendly' | 'GOAT';
   played: boolean;
   homeGoals: number;
   awayGoals: number;
   events: MatchEvent[];
+  scheduledDayIndex?: number; // 0-based season day (max 2 official matches/day, >=5h rest)
+  scheduledKickoffMinute?: number; // 360 (06:00) .. 1410 (23:30)
+  scheduledTimeLabel?: string; // e.g. "14:25"
+  scheduledKickoffMs?: number; // UTC timestamp for today/upcoming kickoff
+  stageLabel?: string; // e.g. "Group A · MD 2", "Quarter-Final", "Final"
+  isOnlineLive?: boolean; // true for official online matches (10 min live, no fast-forward)
+}
+
+export interface SeasonStandingsRow {
+  clubId: string;
+  clubName: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  isUserClub: boolean;
+  ovr: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
+}
+
+export interface SeasonArchiveRecord {
+  season: number;
+  monthLabel: string;
+  leagueName: string;
+  divisionTier: number;
+  userPosition: number;
+  qualifiedForChampions: boolean;
+  qualifiedForCup: boolean;
+  championClubName: string;
+  cupWinnerName?: string;
+  championsWinnerName?: string;
+  standings: SeasonStandingsRow[];
+}
+
+export interface TournamentClubRef {
+  id: string;
+  name: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  ovr: number;
+  isUserClub: boolean;
+  group?: 'A' | 'B';
+  onlineUid?: string;
+  managerName?: string;
+}
+
+export interface SeasonTournamentsState {
+  season: number;
+  userInChampions: boolean;
+  userInCup: boolean;
+  championsClubs: TournamentClubRef[];
+  championsFixtures: Fixture[];
+  cupClubs: TournamentClubRef[];
+  cupFixtures: Fixture[];
+  championsWinnerName?: string;
+  cupWinnerName?: string;
 }
 
 export interface InboxAction {
@@ -490,6 +559,13 @@ export interface Achievement {
   secret?: boolean;
   rewardCash?: number;
   rewardBoostShots?: number;
+  level?: number;
+  maxLevel?: number;
+  levelTargets?: number[];
+  levelRewardsCash?: number[];
+  levelRewardsBoosts?: number[];
+  lastLeveledSeason?: number;
+  seasonal?: boolean;
 }
 
 export interface FinancialEntry {
@@ -540,6 +616,7 @@ export interface CareerState {
   // Unified daily video cap: max 30/day, resets at local midnight (00:00)
   dailyVideosDate?: string;
   dailyVideosWatched?: number;
+  lastDailyIncomeDate?: string;
   videoBoostDate?: string;
   videoBoostsToday?: number;
   videoCashDate?: string;
@@ -586,6 +663,10 @@ export interface CareerState {
   campusUpgradeDiscountPct?: number;
   unlockedRareEmblems?: CrestEmblem[];
   goatLeague?: GoatLeagueState;
+  seasonHistory?: SeasonArchiveRecord[];
+  tournaments?: SeasonTournamentsState;
+  matchNotificationsEnabled?: boolean;
+  seasonStartDateKey?: string;
   referralStats?: {
     invitedCount: number;
     friendsWith3Wins: number;

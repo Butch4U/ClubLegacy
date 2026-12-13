@@ -18,6 +18,8 @@ import {
 import { FORMATION_SLOTS } from './assets';
 import {
   AUCTION_CYCLE_MS,
+  DAILY_INCOME_MULTIPLIER,
+  getBuildingLevelIncomeMultiplier,
   createInitialFacilityCondition,
   getFacilityCondition,
 } from './campusConfig';
@@ -893,6 +895,115 @@ export function createInitialAchievements(): Achievement[] {
       progress: 0,
       secret: true,
     },
+    // Progressive 5-Level Achievements (Max 1 Level Per Season · Scaling Rewards!)
+    {
+      id: 'leveled_clean_sheets',
+      title: 'Clean Sheet Fortress',
+      description:
+        'Keep clean sheets in a single season (month): Lv.1 = 10, Lv.2 = 20, Lv.3 = 30, Lv.4 = 40, Lv.5 = 50. Max 1 level earned per season.',
+      category: 'Matchday',
+      rarity: 'Ultra Rare',
+      target: 10,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [10, 20, 30, 40, 50],
+      levelRewardsCash: [1_500_000, 3_000_000, 5_000_000, 8_000_000, 12_500_000],
+      levelRewardsBoosts: [3, 6, 10, 15, 25],
+      rewardCash: 1_500_000,
+      rewardBoostShots: 3,
+      seasonal: true,
+    },
+    {
+      id: 'leveled_season_goals',
+      title: 'Goal Dynasty',
+      description:
+        'Score goals in a single season (month): 20 → 40 → 60 → 80 → 100. Max 1 level earned per season with scaling rewards.',
+      category: 'Matchday',
+      rarity: 'Rare',
+      target: 20,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [20, 40, 60, 80, 100],
+      levelRewardsCash: [1_200_000, 2_500_000, 4_500_000, 7_500_000, 12_000_000],
+      levelRewardsBoosts: [2, 5, 9, 14, 22],
+      rewardCash: 1_200_000,
+      rewardBoostShots: 2,
+      seasonal: true,
+    },
+    {
+      id: 'leveled_season_wins',
+      title: 'Season Dominator',
+      description:
+        'Win competitive matches in a single season (month): 10 → 20 → 30 → 40 → 50. Max 1 level per season.',
+      category: 'Career',
+      rarity: 'Ultra Rare',
+      target: 10,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [10, 20, 30, 40, 50],
+      levelRewardsCash: [1_500_000, 3_000_000, 5_500_000, 8_500_000, 13_000_000],
+      levelRewardsBoosts: [3, 6, 10, 16, 25],
+      rewardCash: 1_500_000,
+      rewardBoostShots: 3,
+      seasonal: true,
+    },
+    {
+      id: 'leveled_player_growth',
+      title: 'Talent Developer',
+      description:
+        'Level up player ratings in a single season (month): 5 → 10 → 15 → 20 → 25. Max 1 level per season.',
+      category: 'Development',
+      rarity: 'Rare',
+      target: 5,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [5, 10, 15, 20, 25],
+      levelRewardsCash: [1_000_000, 2_200_000, 4_000_000, 6_500_000, 10_000_000],
+      levelRewardsBoosts: [2, 5, 8, 12, 20],
+      rewardCash: 1_000_000,
+      rewardBoostShots: 2,
+      seasonal: true,
+    },
+    {
+      id: 'leveled_transfer_master',
+      title: 'Market Architect',
+      description:
+        'Complete player transfers in a single season (month): 3 → 6 → 9 → 12 → 15. Max 1 level per season.',
+      category: 'Transfers',
+      rarity: 'Rare',
+      target: 3,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [3, 6, 9, 12, 15],
+      levelRewardsCash: [1_000_000, 2_000_000, 3_800_000, 6_000_000, 9_500_000],
+      levelRewardsBoosts: [2, 4, 8, 12, 18],
+      rewardCash: 1_000_000,
+      rewardBoostShots: 2,
+      seasonal: true,
+    },
+    {
+      id: 'leveled_early_retire',
+      title: 'Club Legend Farewell',
+      description:
+        'Retire a 32-year-old veteran early mid-season to honor their legacy (Levels 1–5, max 1 level per season, scaling rewards).',
+      category: 'Career',
+      rarity: 'Rare',
+      target: 1,
+      progress: 0,
+      level: 0,
+      maxLevel: 5,
+      levelTargets: [1, 2, 3, 4, 5],
+      levelRewardsCash: [1_200_000, 2_500_000, 4_500_000, 7_000_000, 11_000_000],
+      levelRewardsBoosts: [3, 6, 10, 15, 22],
+      rewardCash: 1_200_000,
+      rewardBoostShots: 3,
+      seasonal: false,
+    },
   ];
 }
 
@@ -1041,17 +1152,43 @@ export function calculateMatchdayEconomics(
     Math.min(7.8, (fillPercent / 100) * 5.2 + stadiumLvl * 0.26).toFixed(1)
   );
 
-  const ticketIncome = Math.round(expectedAttendance * ticketPrice);
-  const parkingIncome = Math.round(expectedAttendance * (1.8 + parkingLvl * 1.4) * parkingEff);
-  const foodCourtIncome = Math.round(expectedAttendance * (4 + foodLvl * 3.4) * foodEff);
+  const ticketIncome = Math.round(
+    expectedAttendance *
+      ticketPrice *
+      getBuildingLevelIncomeMultiplier(stadiumLvl) *
+      DAILY_INCOME_MULTIPLIER
+  );
+  const parkingIncome = Math.round(
+    expectedAttendance *
+      3.2 *
+      getBuildingLevelIncomeMultiplier(parkingLvl) *
+      parkingEff *
+      DAILY_INCOME_MULTIPLIER
+  );
+  const foodCourtIncome = Math.round(
+    expectedAttendance *
+      7.4 *
+      getBuildingLevelIncomeMultiplier(foodLvl) *
+      foodEff *
+      DAILY_INCOME_MULTIPLIER
+  );
   const merchIncome = Math.round(
-    expectedAttendance * (3.8 + merchLvl * 4.6) * (club.fanLoyalty / 80) * merchEff
+    expectedAttendance *
+      8.4 *
+      getBuildingLevelIncomeMultiplier(merchLvl) *
+      (club.fanLoyalty / 80) *
+      merchEff *
+      DAILY_INCOME_MULTIPLIER
   );
   const museumIncome = Math.round(
-    (85_000 + museumLvl * 95_000 + trophiesCount * 45_000 + expectedAttendance * (0.9 + museumLvl * 0.45)) *
-      museumEff
+    ((180_000 + expectedAttendance * 1.35) * getBuildingLevelIncomeMultiplier(museumLvl) +
+      trophiesCount * 45_000) *
+      museumEff *
+      DAILY_INCOME_MULTIPLIER
   );
-  const stadiumSponsorIncome = stadiumSponsor?.perHomeMatchBonus ?? 0;
+  const stadiumSponsorIncome = Math.round(
+    (stadiumSponsor?.perHomeMatchBonus ?? 0) * DAILY_INCOME_MULTIPLIER
+  );
 
   const totalHomeMatchIncome =
     ticketIncome +
@@ -1189,13 +1326,33 @@ function buildBalancedRivals(
     const assignedManagerName =
       PEER_MANAGER_NAMES[(i + seedOffset * 3) % PEER_MANAGER_NAMES.length];
     const form = pick(formations);
-    const squad = generateSquad(clampedTargetOvr);
+    let squad = generateSquad(clampedTargetOvr);
     const lineup = autoPickLineup(squad, form);
-    const actualOvr = Math.round(
+    let actualOvr = Math.round(
       lineup.startingIds
         .map((id) => squad.find((p) => p.id === id)?.rating ?? clampedTargetOvr)
         .reduce((a, b) => a + b, 0) / Math.max(1, lineup.startingIds.length)
     );
+    // Normalize any random variance so actual club OVR strictly obeys [minDivisionOvr, maxDivisionOvr]
+    if (actualOvr < minDivisionOvr || actualOvr > maxDivisionOvr) {
+      const targetBound = actualOvr < minDivisionOvr ? minDivisionOvr : maxDivisionOvr;
+      const shift = targetBound - actualOvr;
+      squad = squad.map((p) => {
+        const nextR = Math.max(55, Math.min(95, p.rating + shift));
+        return {
+          ...p,
+          rating: nextR,
+          potential: Math.max(nextR, p.potential),
+          value: calculatePlayerValue(nextR, p.age, Math.max(nextR, p.potential)),
+          wage: calculatePlayerWage(nextR),
+        };
+      });
+      actualOvr = Math.round(
+        lineup.startingIds
+          .map((id) => squad.find((p) => p.id === id)?.rating ?? targetBound)
+          .reduce((a, b) => a + b, 0) / Math.max(1, lineup.startingIds.length)
+      );
+    }
 
     if (preset) {
       rivals.push({
@@ -1441,6 +1598,13 @@ export function createNewCareer(input: OnboardingSubmission): CareerState {
     playersLeveledUp: 0,
     youthPromoted: 0,
     friendliesPlayed: 0,
+    earlyRetirements: 0,
+    seasonWins: 0,
+    seasonGoals: 0,
+    seasonCleanSheets: 0,
+    seasonTransfers: 0,
+    seasonLevelUps: 0,
+    seasonEarlyRetirements: 0,
     createdAt: new Date().toISOString(),
   };
 

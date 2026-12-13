@@ -579,51 +579,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </div>
                 </div>
 
-                {/* Club Country Selector (Auto-Assigns League) */}
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                      <Globe2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Select Club Country (League Assigned Automatically)</span>
-                    </div>
-                    <span className="text-xs font-mono text-slate-400">
-                      Manager: {nationality} · Auto-Assigned {selectedCountry.name} League
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                    {PLAYABLE_COUNTRIES.map((nation) => {
-                      const active = nation.id === selectedCountry.id;
-                      return (
-                        <button
-                          key={nation.id}
-                          type="button"
-                          onClick={() => handleSelectCountry(nation.id)}
-                          className={`p-2.5 rounded-lg border text-left transition-colors ${
-                            active
-                              ? 'border-emerald-500 bg-emerald-500/15'
-                              : 'border-slate-800 bg-[#0B1117] hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-semibold text-white truncate">
-                              {nation.name}
-                            </span>
-                            <span className="text-[10px] font-mono text-emerald-400 shrink-0">
-                              {nation.code}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {nation.leagueName}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 {mode === 'create' ? (
                   <div className="space-y-5">
-                    {/* Club Details: Name, Code, Stadium, Fanbase */}
+                    {/* Club Details: Name, Code, Stadium */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                       <div className="sm:col-span-5 space-y-1.5">
                         <label htmlFor="club-name" className="text-xs font-medium text-slate-300">
@@ -664,6 +622,68 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                           className="w-full h-10 px-3.5 rounded-lg bg-[#0B1117] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
                         />
                       </div>
+                    </div>
+
+                    {/* Team Location directly under Club Name — Determines League (No Device GPS) */}
+                    <div className="rounded-lg border border-emerald-500/30 bg-[#0B1117] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="team-location-select"
+                          className="text-xs font-semibold text-white flex items-center gap-1.5"
+                        >
+                          <Globe2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Team Location (Determines Your League)</span>
+                        </label>
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          ONLINE READY · {selectedCountry.leagueName}
+                        </span>
+                      </div>
+                      <select
+                        id="team-location-select"
+                        value={selectedCountry.id}
+                        onChange={(e) => handleSelectCountry(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg bg-[#111923] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      >
+                        {PLAYABLE_COUNTRIES.map((nation) => (
+                          <option key={nation.id} value={nation.id}>
+                            {nation.name} ({nation.code}) — {nation.leagueName} [Online Active]
+                          </option>
+                        ))}
+                      </select>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        {PLAYABLE_COUNTRIES.map((nation) => {
+                          const active = nation.id === selectedCountry.id;
+                          return (
+                            <button
+                              key={nation.id}
+                              type="button"
+                              onClick={() => handleSelectCountry(nation.id)}
+                              className={`p-2 rounded-lg border text-left transition-colors ${
+                                active
+                                  ? 'border-emerald-500 bg-emerald-500/15'
+                                  : 'border-slate-800 bg-[#111923] hover:border-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold text-white truncate">
+                                  {nation.name}
+                                </span>
+                                <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+                                  {nation.code}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                                {nation.leagueName}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Your club&apos;s chosen location places you directly into the live{' '}
+                        <strong className="text-slate-200">{selectedCountry.leagueName}</strong> &amp; online
+                        division upon registration. Device location is never used.
+                      </p>
                     </div>
 
                     {/* Fanbase Name + Country Suggestions */}
@@ -855,6 +875,36 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 ) : (
                   /* Take Over Existing Fictional Club Grid + Custom Stadium/Fanbase Overrides */
                   <div className="space-y-5">
+                    <div className="rounded-lg border border-emerald-500/30 bg-[#0B1117] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="takeover-location-select"
+                          className="text-xs font-semibold text-white flex items-center gap-1.5"
+                        >
+                          <Globe2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Team Location (Determines Your League)</span>
+                        </label>
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          ONLINE READY · {selectedCountry.leagueName}
+                        </span>
+                      </div>
+                      <select
+                        id="takeover-location-select"
+                        value={selectedCountry.id}
+                        onChange={(e) => handleSelectCountry(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg bg-[#111923] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      >
+                        {PLAYABLE_COUNTRIES.map((nation) => (
+                          <option key={nation.id} value={nation.id}>
+                            {nation.name} ({nation.code}) — {nation.leagueName} [Online Active]
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-slate-400">
+                        Choose your club&apos;s nation to join its live national &amp; online league immediately. Device location is never used.
+                      </p>
+                    </div>
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       {countryPresets.map((club) => {
                         const active = selectedPreset.id === club.id;

@@ -1478,7 +1478,7 @@ export const BOOST_SHOT_ACTIONS: BoostShotAction[] = [
     name: 'Stamina Shot',
     costShots: 1,
     effectShort: '+20% Stamina',
-    description: 'Rapid electrolyte recovery ideal for tight 5-hour turnarounds between fixtures.',
+    description: 'Rapid electrolyte recovery to restore squad energy quickly between fixtures.',
   },
   {
     id: 'sharpness',
