@@ -67,6 +67,21 @@ export async function completePendingRedirectSignIn(): Promise<{
   }
 }
 
+export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('User must be signed in.');
+  }
+  const token = await user.getIdToken();
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  return fetch(input, { ...init, headers });
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -321,6 +336,16 @@ export async function ensureUserProfiles(
     console.warn('Friend code sync notice:', err);
   }
 
+  // Background atomic upsert to Cloud SQL backend (Firebase ID token verified server-side)
+  void authFetch('/api/sql/me', {
+    method: 'POST',
+    body: JSON.stringify({
+      displayName,
+      friendCode: existingFriendCode,
+      language: safeLanguage,
+    }),
+  }).catch(() => undefined);
+
   return {
     uid,
     displayName,
@@ -395,6 +420,10 @@ export async function deleteCurrentUserDataOnly(
       );
     }
 
+    resetTasks.push(
+      authFetch('/api/sql/user-data', { method: 'DELETE' }).catch(() => undefined)
+    );
+
     await Promise.all(resetTasks);
     return { ok: true };
   } catch (err) {
@@ -431,6 +460,7 @@ export async function deleteCurrentUserAccountAndData(
   if (account.friendCode) {
     deletions.push(deleteDoc(doc(db, 'friendCodes', account.friendCode)).catch(() => undefined));
   }
+  deletions.push(authFetch('/api/sql/account', { method: 'DELETE' }).catch(() => undefined));
   await Promise.all(deletions);
 
   try {

@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Award,
   Bot,
@@ -16,6 +17,7 @@ import {
   LogOut,
   Maximize2,
   MessageSquare,
+  Minimize2,
   Palette,
   Play,
   RotateCw,
@@ -67,6 +69,7 @@ import { OverviewHub } from './components/OverviewHub';
 import { SponsorVideoConfig, SponsorVideoModal } from './components/SponsorVideoModal';
 import { useDebouncedCareerStorage } from './hooks/useDebouncedCareerStorage';
 import { completeFinishedFacilityUpgrades } from './state/campusActions';
+import { validateManagerName } from './utils/contentFilter';
 import { musicEngine } from './utils/musicEngine';
 
 // Lazy-loaded heavy tabs & modals for faster initial PWA/TWA load
@@ -172,6 +175,7 @@ import {
   MAX_SELLABLE_AGE,
   RETIRE_AGE,
   TRANSFER_SELLER_SHARE,
+  applyDailyBuildingMaintenanceDecay,
   calculateDailyClubIncome,
   createInitialFacilityCondition,
   formatDurationHours,
@@ -657,6 +661,11 @@ export default function App() {
     playerId: null,
   });
   const [draftAvatar, setDraftAvatar] = useState<ManagerAvatarConfig | null>(null);
+  const [draftManagerName, setDraftManagerName] = useState('');
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastSessionSummary, setLastSessionSummary] = useState<TrainingSessionSummary | null>(null);
   const [toast, setToast] = useState<{ title: string; detail?: string } | null>(null);
@@ -714,11 +723,71 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+
+    // Gently enter full screen on the first user gesture when opened directly in a top-level browser tab
+    let autoRequested = false;
+    const handleFirstGestureFullscreen = () => {
+      if (autoRequested) return;
+      autoRequested = true;
+      window.removeEventListener('pointerdown', handleFirstGestureFullscreen);
+      try {
+        const isTopWindow = window.self === window.top;
+        const alreadyInstalledFullscreen =
+          window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.matchMedia('(display-mode: standalone)').matches;
+        if (
+          isTopWindow &&
+          !alreadyInstalledFullscreen &&
+          !document.fullscreenElement &&
+          document.documentElement.requestFullscreen
+        ) {
+          void document.documentElement
+            .requestFullscreen()
+            .then(() => {
+              const orientation = screen.orientation as ScreenOrientation & {
+                lock?: (orientation: string) => Promise<void>;
+              };
+              if (orientation?.lock) {
+                return orientation.lock('landscape').catch(() => {});
+              }
+            })
+            .catch(() => {});
+        } else {
+          const orientation = screen.orientation as ScreenOrientation & {
+            lock?: (orientation: string) => Promise<void>;
+          };
+          if (orientation?.lock) {
+            void orientation.lock('landscape').catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore cross-origin iframe or browser fullscreen restrictions
+      }
+    };
+    window.addEventListener('pointerdown', handleFirstGestureFullscreen, { passive: true });
+
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      window.removeEventListener('pointerdown', handleFirstGestureFullscreen);
+    };
+  }, []);
+
   const handleRequestLandscapeFullscreen = useCallback(async () => {
     try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+        setIsBrowserFullscreen(false);
+        return;
+      }
       const docEl = document.documentElement;
       if (!document.fullscreenElement && docEl.requestFullscreen) {
         await docEl.requestFullscreen();
+        setIsBrowserFullscreen(true);
       }
       const orientation = screen.orientation as ScreenOrientation & {
         lock?: (orientation: string) => Promise<void>;
@@ -728,7 +797,7 @@ export default function App() {
       }
     } catch {
       // Orientation lock or fullscreen may be restricted by browser/iframe; CSS landscape stage handles rotation cleanly
-      setForceLandscape((prev) => !prev);
+      setForceLandscape(true);
     }
   }, []);
 
@@ -1299,6 +1368,7 @@ export default function App() {
       regionId: getRegionForCountry(submission.countryId),
       onlineLeagueKey: getDefaultOnlineLeagueKey(submission.countryId),
       lastDailyIncomeDate: getTodayDateKey(),
+      lastDailyMaintenanceDate: getTodayDateKey(),
       weeklyShortlistWeekKey: getCurrentIsoWeekKey(),
       weeklyShortlist: club ? generateWeeklyRecommendations(club, rivalNames) : [],
     };
@@ -1378,6 +1448,7 @@ export default function App() {
       regionId: getRegionForCountry('estonia'),
       onlineLeagueKey: getDefaultOnlineLeagueKey('estonia'),
       lastDailyIncomeDate: getTodayDateKey(),
+      lastDailyMaintenanceDate: getTodayDateKey(),
       weeklyShortlistWeekKey: getCurrentIsoWeekKey(),
       weeklyShortlist: starterClub ? generateWeeklyRecommendations(starterClub, rivalNames) : [],
     };
@@ -1578,6 +1649,63 @@ export default function App() {
       'Credited from your stadium, merch store, museum, and campus facilities.'
     );
   }, [career?.id, career?.lastDailyIncomeDate, userClub?.id, updateCareer, showToast]);
+
+  // Silent daily building maintenance wear applied once per local calendar day
+  useEffect(() => {
+    if (!career || !userClub) return;
+    const todayKey = getTodayDateKey();
+    if (career.lastDailyMaintenanceDate === todayKey) return;
+
+    const parseDateKeyUtc = (dateKey: string): number | null => {
+      const parts = dateKey.split('-').map(Number);
+      if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+      return Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    };
+
+    const calcDaysElapsed = (prevKey: string, nextKey: string): number => {
+      const prevUtc = parseDateKeyUtc(prevKey);
+      const nextUtc = parseDateKeyUtc(nextKey);
+      if (prevUtc === null || nextUtc === null) return 1;
+      return Math.max(0, Math.round((nextUtc - prevUtc) / 86_400_000));
+    };
+
+    updateCareer((c) => {
+      if (c.lastDailyMaintenanceDate === todayKey) return c;
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      if (!club) return c;
+
+      const anchorKey = c.lastDailyMaintenanceDate ?? c.lastDailyIncomeDate;
+      if (!anchorKey || anchorKey === todayKey) {
+        return {
+          ...c,
+          lastDailyMaintenanceDate: todayKey,
+        };
+      }
+
+      const daysElapsed = calcDaysElapsed(anchorKey, todayKey);
+      if (daysElapsed <= 0) {
+        return {
+          ...c,
+          lastDailyMaintenanceDate: todayKey,
+        };
+      }
+
+      const nextCondition = applyDailyBuildingMaintenanceDecay(club, daysElapsed);
+      return {
+        ...c,
+        lastDailyMaintenanceDate: todayKey,
+        clubs: c.clubs.map((cl) =>
+          cl.id === club.id ? { ...cl, facilityCondition: nextCondition } : cl
+        ),
+      };
+    });
+  }, [
+    career?.id,
+    career?.lastDailyMaintenanceDate,
+    career?.lastDailyIncomeDate,
+    userClub?.id,
+    updateCareer,
+  ]);
 
   // Unified Sponsor Video Launcher enforcing Global Max 30 Videos / Day (Resets at Midnight 00:00)
   const openSponsorVideo = useCallback(
@@ -2335,18 +2463,46 @@ export default function App() {
     );
   };
 
+  const openManagerPersonalization = () => {
+    if (!career) return;
+    setDraftAvatar(resolveAvatarConfig(career.manager.avatarConfig));
+    setDraftManagerName(career.manager.name);
+  };
+
+  const draftManagerNameCheck = useMemo(
+    () => validateManagerName(draftManagerName),
+    [draftManagerName]
+  );
+
   const handleSaveCoachAvatar = () => {
     if (!draftAvatar) return;
+    const cleanName = draftManagerName.trim();
+    const nameCheck = validateManagerName(cleanName);
+    if (!nameCheck.ok) {
+      showToast('Invalid Manager Name', nameCheck.error ?? 'Please choose a respectful manager name.');
+      return;
+    }
     updateCareer((c) => ({
       ...c,
       manager: {
         ...c.manager,
+        name: cleanName,
         avatarConfig: draftAvatar,
       },
     }));
     setDraftAvatar(null);
     soundEngine.playTick();
-    showToast('Coach Portrait Updated', 'Your personalized look is now live across the club.');
+    showToast('Manager Profile Updated', `${cleanName} and your touchline look are now live across the club.`);
+  };
+
+  const handleExitLiveMatch = () => {
+    setActiveMatchFixture(null);
+    setGoatMatchTarget(null);
+    setOnlineChallengeTarget(null);
+    setTournamentMatchTarget(null);
+    setActiveTab('overview');
+    soundEngine.playTick();
+    showToast('Returned to Club Hub', 'You exited the matchday view.');
   };
 
   const handleSwapPlayers = (idA: string, idB: string) => {
@@ -3320,31 +3476,10 @@ export default function App() {
           const prevReadiness = getClubReadiness(cl);
           const decayedReadiness = Math.max(40, prevReadiness - 8);
 
-          // Apply individual building wear after every league matchday
-          const prevCond = {
-            ...createInitialFacilityCondition(92),
-            ...(cl.facilityCondition ?? {}),
-          };
-          const wearMap: Record<FacilityKey, number> = {
-            stadiumLevel: isUserHome ? 11 : 5,
-            trainingLevel: 8,
-            academyLevel: 6,
-            medicalLevel: 9,
-            parkingLevel: isUserHome ? 9 : 4,
-            foodCourtLevel: isUserHome ? 10 : 4,
-            merchStoreLevel: isUserHome ? 8 : 5,
-            museumLevel: isUserHome ? 7 : 4,
-          };
-          const nextCond = { ...prevCond };
-          for (const fKey of FACILITY_KEYS) {
-            nextCond[fKey] = Math.max(25, (prevCond[fKey] ?? 92) - wearMap[fKey]);
-          }
-
           return {
             ...cl,
             budget: cl.budget + netCash,
             fanCount: Math.max(4_000, (cl.fanCount ?? 12_500) + fanDelta),
-            facilityCondition: nextCond,
             activeSponsor:
               cl.activeSponsor && sponsorRoundPayout > 0
                 ? {
@@ -5618,11 +5753,13 @@ export default function App() {
   if (!firebaseUser && !guestMode) {
     return (
       <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="landscape-scroll-area flex-1 min-h-0">
           <AuthScreen
             onProviderSelected={setLoginProviderTag}
             onGuestMode={() => setGuestMode(true)}
             pendingReferralCode={pendingRefCode}
+            isFullscreen={isBrowserFullscreen}
+            onToggleFullscreen={() => void handleRequestLandscapeFullscreen()}
           />
         </div>
       </div>
@@ -5638,10 +5775,18 @@ export default function App() {
         </div>
       );
     }
+    const handleExitClubStudio = () => {
+      if (savedCareers.length > 0) {
+        setShowCreateClubScreen(false);
+        setActiveCareerId(savedCareers[0].id);
+      } else {
+        void handleSignOut();
+      }
+    };
     return (
       <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
-        <div className="h-11 px-4 border-b border-slate-800/80 bg-[#0E151D] flex items-center justify-between gap-3 shrink-0">
-          <div className="text-xs font-mono text-slate-300 truncate">
+        <div className="min-h-11 py-1.5 px-3 sm:px-4 border-b border-slate-800/80 bg-[#0E151D] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="text-xs font-mono text-slate-300 truncate min-w-0">
             {syncedAccount?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email ?? 'Guest Manager'}
             {syncedAccount?.friendCode ? (
               <span className="text-emerald-400 ml-2">#{syncedAccount.friendCode}</span>
@@ -5649,13 +5794,13 @@ export default function App() {
               <span className="text-amber-400 ml-2">GUEST MODE · NO CHAT</span>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             <MusicControlWidget compact />
             {syncedAccount?.isAdmin && (
               <button
                 type="button"
                 onClick={() => setAdminModalOpen(true)}
-                className="px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1"
+                className="px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <Shield className="w-3.5 h-3.5" />
                 <span>Admin</span>
@@ -5667,7 +5812,7 @@ export default function App() {
                 setFriendsInitialTab('friends');
                 setFriendsOpen(true);
               }}
-              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
               <span>{t.friendsBtn}</span>
@@ -5676,7 +5821,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSupportOpen(true)}
-                className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+                className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <Bot className="w-3.5 h-3.5 text-sky-400" />
                 <span>{t.supportBtn}</span>
@@ -5686,7 +5831,7 @@ export default function App() {
               aria-label="Language"
               value={langCode}
               onChange={(e) => setLanguage(e.target.value)}
-              className="bg-[#131B24] border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-200"
+              className="bg-[#131B24] border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-200 max-w-[140px] shrink-0"
             >
               {allLanguages.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -5697,22 +5842,22 @@ export default function App() {
             <button
               type="button"
               onClick={() => setPrivacyModalOpen(true)}
-              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-emerald-300 hover:bg-emerald-500/15 flex items-center gap-1"
+              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-emerald-300 hover:bg-emerald-500/15 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Shield className="w-3.5 h-3.5" />
               <span>Privacy &amp; Data</span>
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="px-2.5 py-1 rounded-md border border-slate-700 text-xs text-rose-300 hover:bg-rose-500/15 flex items-center gap-1"
+              onClick={handleExitClubStudio}
+              className="px-2.5 py-1 rounded-md border border-[#FF2800]/55 bg-[#FF2800]/15 text-xs font-bold text-[#FF7A63] hover:bg-[#FF2800]/25 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>{t.signOut}</span>
+              <span>Exit</span>
             </button>
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="landscape-scroll-area flex-1 min-h-0">
           <Suspense
             fallback={
               <div className="h-full flex items-center justify-center text-xs font-mono text-[#38BDF8] animate-pulse">
@@ -5725,6 +5870,7 @@ export default function App() {
               onStartCareer={handleCreateCareer}
               onResumeCareer={handleResumeCareer}
               onDeleteCareer={handleDeleteCareer}
+              onExit={handleExitClubStudio}
             />
           </Suspense>
         </div>
@@ -5824,9 +5970,9 @@ export default function App() {
 
   return (
     <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="landscape-shell flex-1 min-h-0 flex items-stretch">
         {/* Always-Visible Landscape Navigation Rail (Electric Blue & Ferrari Red Theme) */}
-        <aside className="w-[68px] sm:w-[76px] xl:w-[208px] border-r border-[#1B2D52] bg-[#081020] flex flex-col justify-between shrink-0 h-full overflow-y-auto">
+        <aside className="landscape-aside w-[68px] sm:w-[76px] xl:w-[208px] border-r border-[#1B2D52] bg-[#081020] flex flex-col justify-between shrink-0 sticky top-0 self-start h-[100dvh] overflow-y-auto">
           <div>
             {/* Club Legacy Game Logo (Top-Left Brand Corner) */}
             <button
@@ -5879,8 +6025,8 @@ export default function App() {
             <button
               type="button"
               disabled={Boolean(activeMatchFixture)}
-              onClick={() => setDraftAvatar(resolveAvatarConfig(career.manager.avatarConfig))}
-              title="Customize Coach Portrait"
+              onClick={openManagerPersonalization}
+              title="Manager Personalization (Name & Portrait)"
               className="w-full flex items-center justify-center xl:justify-start gap-2.5 p-1 rounded-lg hover:bg-[#101C36] disabled:opacity-40 transition-colors"
             >
               <ManagerAvatar
@@ -5901,12 +6047,12 @@ export default function App() {
               <button
                 type="button"
                 disabled={Boolean(activeMatchFixture)}
-                onClick={() => setDraftAvatar(resolveAvatarConfig(career.manager.avatarConfig))}
-                title="Edit Coach Portrait"
+                onClick={openManagerPersonalization}
+                title="Personalize Manager Name & Portrait"
                 className="hidden xl:flex py-1.5 px-2 rounded-md border border-[#1B2D52] text-[11px] font-medium text-slate-300 hover:text-[#38BDF8] hover:border-[#0088FF]/60 hover:bg-[#101C36] disabled:opacity-40 transition-colors items-center justify-center gap-1 whitespace-nowrap"
               >
                 <Palette className="w-3 h-3" />
-                Look
+                Manager
               </button>
               <button
                 type="button"
@@ -5955,12 +6101,12 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Main Landscape Content Column */}
-        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#060B16]">
-          {/* SM27-Inspired Top Resource Bar (Electric Blue & Ferrari Red) */}
-          <header className="h-12 border-b border-[#1B2D52] bg-[#081020]/95 backdrop-blur px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-30">
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-              <span className="font-display text-lg sm:text-xl font-bold tracking-wide bg-gradient-to-r from-[#38BDF8] via-white to-[#FF5733] bg-clip-text text-transparent whitespace-nowrap shrink-0">
+        {/* Main Scrollable Landscape Content Column */}
+        <div className="landscape-col flex-1 min-w-0 min-h-[100dvh] flex flex-col bg-[#060B16]">
+          {/* Non-Overlapping Responsive Top Resource Bar (flex-wrap prevents button/text collision at every width) */}
+          <header className="sticky top-0 min-h-12 py-1.5 border-b border-[#1B2D52] bg-[#081020]/95 backdrop-blur px-3 sm:px-5 flex flex-wrap items-center justify-between gap-2 shrink-0 z-30">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+              <span className="font-display text-base sm:text-xl font-bold tracking-wide bg-gradient-to-r from-[#38BDF8] via-white to-[#FF5733] bg-clip-text text-transparent whitespace-nowrap shrink-0">
                 CLUB LEGACY
               </span>
               <button
@@ -5968,9 +6114,9 @@ export default function App() {
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setLiveOpsModal({ open: true, tab: 'shop' })}
                 title="Cash & Boost Packs (€4.99 / €9.99 / €19.99), Events, Packs & Weekly Shortlist"
-                className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FF2800] to-[#0088FF] hover:brightness-110 disabled:opacity-40 text-white text-[11px] font-extrabold tracking-wide flex items-center gap-1 shadow-md shrink-0 transition-all"
+                className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FF2800] to-[#0088FF] hover:brightness-110 disabled:opacity-40 text-white text-[11px] font-extrabold tracking-wide flex items-center gap-1 shadow-md shrink-0 whitespace-nowrap transition-all"
               >
-                <ShoppingBag className="w-3.5 h-3.5" />
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                 <span>SHOP</span>
               </button>
               <button
@@ -5978,24 +6124,24 @@ export default function App() {
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setLiveOpsModal({ open: true, tab: 'events' })}
                 title="14-Day Events & 2-Month Collection Packs"
-                className="hidden sm:inline-flex px-2 py-1 rounded-lg border border-[#FF2800]/50 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 disabled:opacity-40 text-[#FF7A63] text-[11px] font-bold items-center gap-1 shrink-0 transition-colors"
+                className="hidden sm:inline-flex px-2 py-1 rounded-lg border border-[#FF2800]/50 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 disabled:opacity-40 text-[#FF7A63] text-[11px] font-bold items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
               >
-                <Flame className="w-3.5 h-3.5" />
+                <Flame className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden xl:inline">Events</span>
               </button>
               <PWAInstallButton />
               <OfflineIndicator />
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2.5 text-[11px] sm:text-xs font-mono text-slate-300 whitespace-nowrap overflow-x-auto min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono text-slate-300 whitespace-nowrap">
               <button
                 type="button"
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setBoostModalState({ open: true, playerId: null })}
-                className="px-2 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] hover:border-[#0088FF] inline-flex items-center gap-1.5 text-[#38BDF8] disabled:opacity-40 transition-colors"
+                className="px-2 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] hover:border-[#0088FF] inline-flex items-center gap-1.5 text-[#38BDF8] disabled:opacity-40 shrink-0 transition-colors"
                 title="Open Boost Shots Station"
               >
-                <Zap className="w-3.5 h-3.5 text-[#FF5733]" />
+                <Zap className="w-3.5 h-3.5 text-[#FF5733] shrink-0" />
                 <strong className="tabular-nums text-white">{career.boostShots ?? 7}</strong>
               </button>
 
@@ -6003,7 +6149,7 @@ export default function App() {
                 type="button"
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setActiveTab('training')}
-                className="px-2 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] hover:border-[#0088FF] inline-flex items-center gap-1.5 transition-colors"
+                className="px-2 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] hover:border-[#0088FF] inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 title="Squad Average Stamina"
               >
                 <span
@@ -6017,7 +6163,7 @@ export default function App() {
                 type="button"
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setActiveTab('campus')}
-                className="px-2.5 py-1 rounded-md border border-[#0088FF]/45 bg-[#0D1629] hover:border-[#0088FF] transition-colors"
+                className="px-2.5 py-1 rounded-md border border-[#0088FF]/45 bg-[#0D1629] hover:border-[#0088FF] shrink-0 transition-colors"
                 title="Open Club Finances & Campus"
               >
                 <strong className={userClub.budget < 0 ? 'text-[#FF5733] tabular-nums' : 'text-[#38BDF8] tabular-nums'}>
@@ -6025,19 +6171,19 @@ export default function App() {
                 </strong>
               </button>
 
-              <span className="hidden md:inline text-slate-400">
+              <span className="hidden md:inline text-slate-400 shrink-0">
                 OVR <strong className="text-white tabular-nums">{getClubAverageRating(userClub)}</strong>
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
               {/* Guest Mode Upgrade Button */}
               {guestMode && (
                 <button
                   type="button"
                   onClick={handlePromptSignInFromGuest}
                   title="Guest Mode (No Chat). Click to sign in or register and keep your club progress."
-                  className="px-2.5 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2.5 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <span>Guest · Sign In</span>
                 </button>
@@ -6050,7 +6196,7 @@ export default function App() {
                   disabled={Boolean(activeMatchFixture)}
                   onClick={() => setAdminModalOpen(true)}
                   title="Admin Test Controls"
-                  className="px-2 py-1.5 rounded-md border border-[#FF2800]/50 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2 py-1.5 rounded-md border border-[#FF2800]/50 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">Admin</span>
@@ -6076,7 +6222,7 @@ export default function App() {
                     }
                   }}
                   title="Verify your admin email or sign in with Google to activate Admin controls"
-                  className="px-2 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">Verify Admin</span>
@@ -6089,7 +6235,7 @@ export default function App() {
                 disabled={Boolean(activeMatchFixture)}
                 onClick={() => setVideoPerksOpen(true)}
                 title={t.videoPerksTitle}
-                className="px-2 py-1.5 rounded-md border border-[#0088FF]/50 bg-[#0088FF]/15 text-[#38BDF8] hover:bg-[#0088FF]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
+                className="px-2 py-1.5 rounded-md border border-[#0088FF]/50 bg-[#0088FF]/15 text-[#38BDF8] hover:bg-[#0088FF]/25 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Gift className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden lg:inline">{t.videoPerksBtn}</span>
@@ -6106,7 +6252,7 @@ export default function App() {
                   setFriendsOpen(true);
                 }}
                 title={guestMode ? 'Chat is locked in Guest Mode — Sign in to unlock' : t.friendsTitle}
-                className={`relative px-2 py-1.5 rounded-md border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+                className={`relative px-2 py-1.5 rounded-md border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   guestMode
                     ? 'border-amber-500/35 bg-[#0D1629] text-amber-200/80 hover:border-amber-400'
                     : 'border-[#1B2D52] bg-[#0D1629] text-slate-200 hover:border-[#0088FF]'
@@ -6115,19 +6261,19 @@ export default function App() {
                 <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${guestMode ? 'text-amber-400' : 'text-[#38BDF8]'}`} />
                 <span className="hidden lg:inline">{t.friendsBtn}</span>
                 {!guestMode && pendingFriendCount > 0 && (
-                  <span className="w-4 h-4 rounded-full bg-[#FF2800] text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="w-4 h-4 rounded-full bg-[#FF2800] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
                     {pendingFriendCount}
                   </span>
                 )}
               </button>
 
-              {/* Multilingual AI Support Desk Button */}
+              {/* Multilingual Support Desk Button */}
               {effectiveSupportAccount && (
                 <button
                   type="button"
                   onClick={() => setSupportOpen(true)}
                   title={t.supportTitle}
-                  className="px-2 py-1.5 rounded-md border border-[#1B2D52] bg-[#0D1629] text-slate-200 hover:border-[#0088FF] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2 py-1.5 rounded-md border border-[#1B2D52] bg-[#0D1629] text-slate-200 hover:border-[#0088FF] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                   <span className="hidden lg:inline">{t.supportBtn}</span>
@@ -6135,7 +6281,7 @@ export default function App() {
               )}
 
               {/* Compact 30-Language Picker */}
-              <label className="hidden md:flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] text-[11px] text-slate-300">
+              <label className="hidden md:flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] text-[11px] text-slate-300 shrink-0">
                 <Globe className="w-3 h-3 text-[#38BDF8] shrink-0" />
                 <select
                   aria-label="Language"
@@ -6158,37 +6304,42 @@ export default function App() {
                 type="button"
                 onClick={() => setForceLandscape((prev) => !prev)}
                 title={forceLandscape ? 'Landscape Orientation Active (Tap to Toggle)' : 'Switch to Landscape View'}
-                className="sm:hidden p-1.5 rounded-md border border-[#1B2D52] text-slate-300 hover:text-white hover:bg-[#101C36] transition-colors"
+                className="sm:hidden p-1.5 rounded-md border border-[#1B2D52] text-slate-300 hover:text-white hover:bg-[#101C36] shrink-0 transition-colors"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={handleRequestLandscapeFullscreen}
-                title="Fullscreen Landscape Mode"
-                className="hidden sm:inline-flex p-1.5 rounded-md border border-[#1B2D52] text-slate-400 hover:text-white hover:bg-[#101C36] transition-colors"
+                onClick={() => void handleRequestLandscapeFullscreen()}
+                title={isBrowserFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+                aria-label={isBrowserFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                className="p-1.5 rounded-md border border-[#1B2D52] text-slate-300 hover:text-white hover:border-[#0088FF] hover:bg-[#101C36] shrink-0 transition-colors"
               >
-                <Maximize2 className="w-3.5 h-3.5" />
+                {isBrowserFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
               </button>
 
               {activeMatchFixture ? (
-                <span className="text-xs font-mono text-[#FF5733] font-bold whitespace-nowrap">
+                <span className="text-xs font-mono text-[#FF5733] font-bold whitespace-nowrap shrink-0">
                   {t.liveMatch}
                 </span>
               ) : nextLeagueFixture ? (
                 <button
                   type="button"
                   onClick={() => handleStartLeagueMatch(nextLeagueFixture)}
-                  className="px-3 sm:px-3.5 py-1.5 rounded-lg bg-[#FF2800] text-white hover:bg-[#FF3D1A] text-xs font-bold shadow-md shadow-[#FF2800]/30 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-3 sm:px-3.5 py-1.5 rounded-lg bg-[#FF2800] text-white hover:bg-[#FF3D1A] text-xs font-bold shadow-md shadow-[#FF2800]/30 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
                   <span>{t.playRound}{nextLeagueFixture.round}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={handleStartNextSeason}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#FF2800] text-white hover:bg-[#FF3D1A] text-xs font-bold shadow-md shadow-[#FF2800]/30 transition-colors whitespace-nowrap"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#FF2800] text-white hover:bg-[#FF3D1A] text-xs font-bold shadow-md shadow-[#FF2800]/30 transition-colors whitespace-nowrap shrink-0"
                 >
                   Season {career.season + 1}
                 </button>
@@ -6196,9 +6347,47 @@ export default function App() {
             </div>
           </header>
 
-          {/* Active Landscape Scrollable Workspace */}
-          <main className="flex-1 min-h-0 overflow-y-auto">
-            <div className="max-w-[1400px] w-full mx-auto px-3 sm:px-5 py-3.5 sm:py-4">
+          {/* In-flow PWA Offline/Update Status Bar (never covers buttons or text) */}
+          <PWAStatusBanner />
+
+          {/* Active Fullscreen Scrollable Workspace */}
+          <main className="landscape-scroll-area flex-1 min-h-0 overflow-visible">
+            <div className="w-full px-3 sm:px-5 py-3.5 sm:py-4 pb-16 space-y-3">
+              {/* Dedicated Non-Overlapping Page Bar with Exit Button on EVERY Page */}
+              {!activeMatchFixture && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1B2D52]/80">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-mono uppercase tracking-wider text-[#38BDF8] font-bold truncate">
+                      {navItems.find((n) => n.id === activeTab)?.label ?? 'Club Hub'}
+                    </span>
+                    <span className="text-slate-600 text-xs" aria-hidden="true">·</span>
+                    <span className="text-xs text-slate-400 truncate">
+                      {userClub.name} · {career.manager.name}
+                    </span>
+                  </div>
+
+                  {activeTab === 'overview' ? (
+                    <button
+                      type="button"
+                      onClick={() => setExitDialogOpen(true)}
+                      className="px-3 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5 shrink-0" />
+                      <span>Exit</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('overview')}
+                      className="px-3 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Exit to Hub</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <Suspense
                 fallback={
                   <div className="py-20 flex items-center justify-center text-xs font-mono text-[#38BDF8] animate-pulse">
@@ -6226,6 +6415,7 @@ export default function App() {
                       homeClubForMatch.id === career.userClubId ? career.trophyCabinet.length : 0
                     }
                     onComplete={handleCompleteMatch}
+                    onExitMatch={handleExitLiveMatch}
                   />
                 ) : activeTab === 'overview' ? (
                   <OverviewHub
@@ -6240,9 +6430,7 @@ export default function App() {
                     onStartNextSeason={handleStartNextSeason}
                     onOpenBoostShots={() => setBoostModalState({ open: true, playerId: null })}
                     onOpenVideoPerks={() => setVideoPerksOpen(true)}
-                    onOpenAvatarCustomizer={() =>
-                      setDraftAvatar(resolveAvatarConfig(career.manager.avatarConfig))
-                    }
+                    onOpenAvatarCustomizer={openManagerPersonalization}
                     onOpenLiveOps={(tab) => setLiveOpsModal({ open: true, tab })}
                     onOpenSeasonReview={() => setSeasonReviewOpen(true)}
                     onOpenLogoMaker={() => setLogoMakerOpen(true)}
@@ -6748,7 +6936,7 @@ export default function App() {
         onClaimReward={handleClaimVideoReward}
       />
 
-      {/* In-Career Coach Avatar Customizer Modal */}
+      {/* In-Career Manager Personalization Modal (Name + Portrait with Profanity & Griefer Filter) */}
       {draftAvatar && (
         <div
           role="dialog"
@@ -6758,19 +6946,20 @@ export default function App() {
         >
           <div className="w-full max-w-3xl rounded-xl border border-[#0088FF]/50 bg-[#0D1629] overflow-hidden shadow-2xl my-auto">
             <div className="px-5 py-3.5 border-b border-[#1B2D52] flex items-center justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-mono text-[#38BDF8]">Manager Identity Studio</p>
-                <h3 id="avatar-modal-title" className="font-display text-2xl font-bold text-white leading-tight">
-                  Customize Coach Portrait
+                <h3 id="avatar-modal-title" className="font-display text-2xl font-bold text-white leading-tight truncate">
+                  Manager Personalization
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDraftAvatar(null)}
-                aria-label="Close portrait customizer"
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+                aria-label="Exit manager personalization"
+                className="px-2.5 py-1.5 rounded-lg border border-[#1B2D52] text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#1B2D52] flex items-center gap-1 shrink-0 transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4 shrink-0" />
+                <span>Exit</span>
               </button>
             </div>
 
@@ -6778,11 +6967,18 @@ export default function App() {
               <Suspense
                 fallback={
                   <div className="py-12 text-center text-xs font-mono text-[#38BDF8] animate-pulse">
-                    Loading Portrait Studio...
+                    Loading Manager Studio...
                   </div>
                 }
               >
-                <AvatarCustomizer value={draftAvatar} onChange={setDraftAvatar} compact />
+                <AvatarCustomizer
+                  value={draftAvatar}
+                  onChange={setDraftAvatar}
+                  managerName={draftManagerName}
+                  onManagerNameChange={setDraftManagerName}
+                  managerNameError={draftManagerNameCheck.ok ? null : (draftManagerNameCheck.error ?? null)}
+                  compact
+                />
               </Suspense>
             </div>
 
@@ -6792,14 +6988,89 @@ export default function App() {
                 onClick={() => setDraftAvatar(null)}
                 className="px-4 py-2 text-xs font-medium rounded-lg border border-[#1B2D52] text-slate-300 hover:bg-[#1B2D52] transition-colors"
               >
-                Cancel
+                Exit
               </button>
               <button
                 type="button"
+                disabled={!draftManagerNameCheck.ok}
                 onClick={handleSaveCoachAvatar}
-                className="px-4 py-2 text-xs font-bold rounded-lg bg-[#0088FF] text-white hover:bg-[#1A9BFF] transition-colors"
+                className="px-4 py-2 text-xs font-bold rounded-lg bg-[#0088FF] text-white hover:bg-[#1A9BFF] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
               >
-                Save Portrait
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hub Exit Options Dialog */}
+      {exitDialogOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hub-exit-title"
+          className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[#1B2D52] bg-[#0D1629] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 id="hub-exit-title" className="font-display text-xl font-bold text-white">
+                Exit Club Legacy
+              </h3>
+              <button
+                type="button"
+                onClick={() => setExitDialogOpen(false)}
+                aria-label="Close exit menu"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Your club progress is saved automatically. Choose how you would like to exit:
+            </p>
+            <div className="space-y-2">
+              {isBrowserFullscreen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExitDialogOpen(false);
+                    void handleRequestLandscapeFullscreen();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-lg border border-[#0088FF]/55 bg-[#0088FF]/15 hover:bg-[#0088FF]/25 text-[#38BDF8] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                  <span>Exit Full Screen</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setExitDialogOpen(false);
+                  setShowCreateClubScreen(true);
+                  setActiveCareerId(null);
+                }}
+                className="w-full py-2.5 px-3 rounded-lg border border-[#1B2D52] bg-[#081020] hover:border-[#0088FF] text-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Building2 className="w-4 h-4 text-[#38BDF8]" />
+                <span>Switch / Create Club</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExitDialogOpen(false);
+                  void handleSignOut();
+                }}
+                className="w-full py-2.5 px-3 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out &amp; Exit to Login</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setExitDialogOpen(false)}
+                className="w-full py-2 px-3 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-semibold transition-colors"
+              >
+                Stay in Game
               </button>
             </div>
           </div>
@@ -6848,12 +7119,12 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Non-Overlapping Top-Right Toast Notification */}
+      {/* Non-Overlapping Bottom-Right Toast Notification (never covers top header or page Exit buttons) */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-14 right-4 z-[55] pointer-events-none max-w-sm rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-4 py-3 shadow-xl shadow-[#0088FF]/20 flex items-start gap-3"
+          className="fixed bottom-4 right-4 z-[60] pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-sm rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-4 py-3 shadow-xl shadow-[#0088FF]/20 flex items-start gap-3"
         >
           <Award className="w-4 h-4 text-[#FF5733] shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
@@ -6870,7 +7141,6 @@ export default function App() {
           </button>
         </div>
       )}
-      <PWAStatusBanner />
     </div>
   );
 }

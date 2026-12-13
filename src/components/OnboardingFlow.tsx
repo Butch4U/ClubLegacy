@@ -38,7 +38,11 @@ import {
   ManagerAvatarConfig,
   ManagerSpecialty,
 } from '../types/game';
-import { validateCleanText } from '../utils/contentFilter';
+import {
+  MANAGER_NAME_MAX_LENGTH,
+  validateCleanText,
+  validateManagerName,
+} from '../utils/contentFilter';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { ClubCrest } from './ClubCrest';
 import { HelpTip } from './HelpTip';
@@ -50,6 +54,7 @@ interface OnboardingFlowProps {
   onStartCareer: (submission: OnboardingSubmission) => void;
   onResumeCareer: (careerId: string) => void;
   onDeleteCareer: (careerId: string) => void;
+  onExit?: () => void;
 }
 
 const CREST_SHAPES: { id: CrestShape; label: string }[] = [
@@ -117,6 +122,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onStartCareer,
   onResumeCareer,
   onDeleteCareer,
+  onExit,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
@@ -202,7 +208,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   }, [mode, selectedPreset.avgRating, challenge]);
 
   const managerNameCheck = useMemo(
-    () => validateCleanText(managerName, 'Manager name'),
+    () => validateManagerName(managerName),
     [managerName]
   );
   const clubFieldsError = useMemo(() => {
@@ -251,12 +257,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   return (
     <div className="min-h-full bg-[#0B1117] text-slate-100 flex flex-col">
       {/* Top Bar Contract: 3 zones */}
-      <header className="h-16 border-b border-slate-800/80 px-6 lg:px-10 flex items-center justify-between gap-8 shrink-0">
+      <header className="min-h-14 py-2 border-b border-slate-800/80 px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="font-display text-2xl font-bold tracking-wide text-slate-50 whitespace-nowrap shrink-0">
           CLUB LEGACY
         </div>
 
-        <nav className="hidden md:flex items-center gap-8 text-sm text-slate-400">
+        <nav className="hidden md:flex items-center gap-6 text-sm text-slate-400">
           <button
             type="button"
             onClick={() => setStep(1)}
@@ -296,12 +302,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           </button>
         </nav>
 
-        <div className="shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {savedCareers.length > 0 ? (
             <button
               type="button"
               onClick={() => onResumeCareer(savedCareers[0].id)}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               Resume Career
             </button>
@@ -310,11 +316,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               Season 2026/27
             </span>
           )}
+          {onExit && (
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-3 py-1.5 text-xs font-bold rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 transition-colors whitespace-nowrap shrink-0"
+            >
+              Exit
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Main Split Content */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-10 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+      {/* Main Split Content (full-width fullscreen canvas) */}
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Atmospheric Column (4 cols on desktop) */}
         <aside className="lg:col-span-4 flex flex-col gap-6">
           <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#131B24] min-h-[280px] lg:min-h-[340px] flex flex-col justify-end">
@@ -459,7 +474,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       value={managerName}
                       onChange={(e) => setManagerName(e.target.value)}
                       placeholder="e.g. Laura Kask or Julian Vance"
-                      maxLength={36}
+                      maxLength={MANAGER_NAME_MAX_LENGTH}
                       className="w-full h-11 px-4 rounded-lg bg-[#0B1117] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
                     />
                     {!managerNameCheck.ok ? (

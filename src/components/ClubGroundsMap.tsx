@@ -140,7 +140,7 @@ export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
               }`}
             >
               <div
-                className={`px-2 py-1 rounded-lg backdrop-blur-md border shadow-lg transition-colors min-w-[84px] sm:min-w-[104px] ${
+                className={`px-1.5 sm:px-2 py-1 rounded-lg backdrop-blur-md border shadow-lg transition-colors min-w-[68px] sm:min-w-[98px] ${
                   isSelected
                     ? 'bg-[#07152E]/95 border-[#0099FF] ring-2 ring-[#0099FF]/50'
                     : needsMaint
@@ -148,7 +148,7 @@ export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
                     : 'bg-[#08101F]/88 border-slate-500/60 hover:border-[#0099FF]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[9px] sm:text-[10px] font-mono leading-none">
+                <div className="flex items-center justify-between gap-1.5 text-[8px] sm:text-[10px] font-mono leading-none">
                   <span className="text-[#38BDF8] font-bold">
                     LV.{level}/{MAX_FACILITY_LEVEL}
                   </span>
@@ -173,7 +173,7 @@ export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
                   )}
                 </div>
 
-                <div className="font-display text-xs sm:text-sm font-bold text-white tracking-wide leading-tight mt-0.5 whitespace-nowrap">
+                <div className="font-display text-[10px] sm:text-xs font-bold text-white tracking-wide leading-tight mt-0.5 whitespace-nowrap">
                   {bp.mapLabel}
                 </div>
 

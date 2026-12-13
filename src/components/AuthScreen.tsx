@@ -7,7 +7,7 @@ import {
   signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
-import { Gamepad2, Gift, Globe, Lock, Mail, Play, ShieldCheck, UserPlus } from 'lucide-react';
+import { Gamepad2, Gift, Globe, Lock, LogOut, Mail, Maximize2, Minimize2, Play, ShieldCheck, UserPlus } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { ASSETS } from '../data/assets';
 import {
@@ -17,7 +17,7 @@ import {
   googleProvider,
   LoginProviderTag,
 } from '../firebase';
-import { validateCleanText } from '../utils/contentFilter';
+import { validateManagerName } from '../utils/contentFilter';
 import { GameLogo } from './GameLogo';
 import { MusicControlWidget } from './MusicControlWidget';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
@@ -26,12 +26,16 @@ interface AuthScreenProps {
   onProviderSelected: (tag: LoginProviderTag) => void;
   onGuestMode: () => void;
   pendingReferralCode?: string | null;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onProviderSelected,
   onGuestMode,
   pendingReferralCode,
+  isFullscreen = false,
+  onToggleFullscreen,
 }) => {
   const { langCode, setLanguage, allLanguages, t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
@@ -180,14 +184,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       await authPersistenceReady;
       if (mode === 'register') {
         const cleanName = managerName.trim() || trimmedEmail.split('@')[0];
-        const nameCheck = validateCleanText(cleanName, 'Manager name');
+        const nameCheck = validateManagerName(cleanName);
         if (!nameCheck.ok) {
-          setError(nameCheck.error ?? 'Manager name contains prohibited language.');
+          setError(nameCheck.error ?? 'Manager name is not allowed.');
           setBusy(null);
           return;
         }
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-        await updateProfile(cred.user, { displayName: cleanName.slice(0, 60) });
+        await updateProfile(cred.user, { displayName: cleanName.slice(0, 28) });
         await cred.user.reload().catch(() => {});
       } else {
         await signInWithEmailAndPassword(auth, trimmedEmail, password);
@@ -201,24 +205,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-full w-full bg-[#060B16] text-slate-100 flex flex-col">
-      {/* Top Language & Brand Strip */}
-      <header className="h-12 px-4 sm:px-6 border-b border-[#1B2D52] bg-[#091224]/95 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <GameLogo size={34} className="rounded-lg shadow-sm ring-1 ring-white/10" />
-          <span className="font-display text-xl font-bold tracking-wide text-white">CLUB LEGACY</span>
+      {/* Top Language & Brand Strip (flex-wrap so buttons never overlap on small screens) */}
+      <header className="min-h-12 px-3 sm:px-6 py-1.5 border-b border-[#1B2D52] bg-[#091224]/95 flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <GameLogo size={34} className="rounded-lg shadow-sm ring-1 ring-white/10 shrink-0" />
+          <span className="font-display text-lg sm:text-xl font-bold tracking-wide text-white whitespace-nowrap">
+            CLUB LEGACY
+          </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           <PWAInstallButton />
           <OfflineIndicator />
           <MusicControlWidget compact />
-          <label className="flex items-center gap-2 text-xs text-slate-300">
+          <label className="flex items-center gap-1.5 text-xs text-slate-300 shrink-0">
             <Globe className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
             <select
               aria-label="Language"
               value={langCode}
               onChange={(e) => setLanguage(e.target.value)}
-              className="bg-[#0D1629] border border-[#1B2D52] rounded-md px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-[#0088FF]"
+              className="bg-[#0D1629] border border-[#1B2D52] rounded-md px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-[#0088FF] max-w-[140px] sm:max-w-[200px]"
             >
               {allLanguages.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -227,6 +233,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               ))}
             </select>
           </label>
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+              className="px-2 py-1.5 rounded-md border border-[#1B2D52] bg-[#0D1629] text-slate-300 hover:text-white hover:border-[#0088FF] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden md:inline">{isFullscreen ? 'Windowed' : 'Full Screen'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (mode !== 'login') {
+                setMode('login');
+                setError(null);
+                setInfoMsg(null);
+                return;
+              }
+              if (document.fullscreenElement && document.exitFullscreen) {
+                void document.exitFullscreen().catch(() => {});
+                setInfoMsg('Exited full screen mode.');
+                return;
+              }
+              setInfoMsg('You can safely close this browser tab or app window to exit Club Legacy.');
+            }}
+            title="Exit"
+            className="px-2.5 py-1.5 rounded-md border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span>Exit</span>
+          </button>
         </div>
       </header>
 

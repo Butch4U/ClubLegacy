@@ -11,8 +11,9 @@ export const AUCTION_EXTENSION_RESET_SECONDS = 10; // New bid in last 10s resets
 export const AUCTION_EXTENSION_RESET_MS = AUCTION_EXTENSION_RESET_SECONDS * 1000;
 export const AUCTION_MAX_EXTENSIONS = 30; // Safety cap on consecutive soft-close extensions
 export const MAX_FACILITY_LEVEL = 20; // Extended +10 building levels (Lv.1 -> Lv.20)
-export const DAILY_INCOME_MULTIPLIER = 2.04; // Daily club commercial & campus revenue multiplier
-export const BUILDING_LEVEL_INCOME_GROWTH = 1.2; // Every new building level gives +20% more income
+export const DAILY_INCOME_MULTIPLIER = 3.06;
+export const BUILDING_LEVEL_INCOME_GROWTH = 1.2;
+export const DAILY_BUILDING_MAINTENANCE_DECAY = 10;
 
 export function getBuildingLevelIncomeMultiplier(level: number): number {
   const safeLvl = Math.max(1, Math.min(MAX_FACILITY_LEVEL, Math.round(level)));
@@ -64,7 +65,7 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     baseUpgradeCost: 2_600_000,
     maintenanceCostBase: 420_000,
     mapX: 46,
-    mapY: 57,
+    mapY: 54,
     financialValueAtLevel: (lvl) => {
       const seats = 10_000 + lvl * 6_500;
       const mult = getBuildingLevelIncomeMultiplier(lvl);
@@ -82,8 +83,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Boosts daily squad XP gain, match sharpness, and player market valuation (up to Lv.20).',
     baseUpgradeCost: 2_100_000,
     maintenanceCostBase: 310_000,
-    mapX: 64,
-    mapY: 46,
+    mapX: 75,
+    mapY: 48,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.trainingLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
@@ -99,8 +100,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Develops high-potential homegrown prodigies for your first team or live auction profits (up to Lv.20).',
     baseUpgradeCost: 1_900_000,
     maintenanceCostBase: 270_000,
-    mapX: 46,
-    mapY: 22,
+    mapX: 48,
+    mapY: 18,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.academyLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
@@ -116,8 +117,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Cuts injury layoffs and accelerates between-match stamina recovery across your squad (up to Lv.20).',
     baseUpgradeCost: 1_650_000,
     maintenanceCostBase: 240_000,
-    mapX: 74,
-    mapY: 32,
+    mapX: 81,
+    mapY: 21,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.medicalLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
@@ -133,8 +134,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Expands stadium access lanes, lifting matchday crowd attendance and parking revenue (up to Lv.20).',
     baseUpgradeCost: 1_150_000,
     maintenanceCostBase: 190_000,
-    mapX: 16,
-    mapY: 64,
+    mapX: 15,
+    mapY: 60,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       return `€${(3.2 * mult * DAILY_INCOME_MULTIPLIER).toFixed(2)}/fan · +${(lvl - 1) * 4}% stadium fill demand`;
@@ -150,7 +151,7 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
     baseUpgradeCost: 1_350_000,
     maintenanceCostBase: 220_000,
     mapX: 25,
-    mapY: 81,
+    mapY: 84,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       const dailyK = Math.round((FACILITY_DAILY_BASE_INCOME.foodCourtLevel * mult * DAILY_INCOME_MULTIPLIER) / 1_000);
@@ -166,8 +167,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Flagship jersey & scarf megastore — top commercial earner and fanbase expansion engine (up to Lv.20).',
     baseUpgradeCost: 1_550_000,
     maintenanceCostBase: 250_000,
-    mapX: 69,
-    mapY: 75,
+    mapX: 74,
+    mapY: 80,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       return `€${(8.4 * mult * DAILY_INCOME_MULTIPLIER).toFixed(2)}/fan merch · +${lvl * 95} new fans per win`;
@@ -182,8 +183,8 @@ export const FACILITY_BLUEPRINTS: FacilityBlueprint[] = [
       'Heritage trophy hall, interactive legends gallery, and stadium tours generating daily & matchday cash (up to Lv.20).',
     baseUpgradeCost: 1_450_000,
     maintenanceCostBase: 215_000,
-    mapX: 22,
-    mapY: 36,
+    mapX: 17,
+    mapY: 27,
     financialValueAtLevel: (lvl) => {
       const mult = getBuildingLevelIncomeMultiplier(lvl);
       return `€${Math.round(180 * mult * DAILY_INCOME_MULTIPLIER).toLocaleString()}K base + €54K/trophy · +${lvl * 65} fans/win`;
@@ -211,6 +212,23 @@ export function getFacilityCondition(club: Club, key: FacilityKey): number {
 export function getAverageCampusCondition(club: Club): number {
   const total = FACILITY_KEYS.reduce((sum, key) => sum + getFacilityCondition(club, key), 0);
   return Math.round(total / FACILITY_KEYS.length);
+}
+
+export function applyDailyBuildingMaintenanceDecay(
+  club: Club,
+  daysElapsed = 1
+): Partial<Record<FacilityKey, number>> {
+  const safeDays = Math.max(0, Math.floor(daysElapsed));
+  const nextCond: Partial<Record<FacilityKey, number>> = {
+    ...(club.facilityCondition ?? {}),
+  };
+  if (safeDays === 0) return nextCond;
+  const decay = safeDays * DAILY_BUILDING_MAINTENANCE_DECAY;
+  for (const key of FACILITY_KEYS) {
+    const current = getFacilityCondition(club, key);
+    nextCond[key] = Math.max(0, current - decay);
+  }
+  return nextCond;
 }
 
 export function getOverallCampusRating(club: Club): number {

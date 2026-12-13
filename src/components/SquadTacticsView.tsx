@@ -258,6 +258,26 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
             </div>
           </div>
 
+          {/* Stamina Dot Legend + Attack Direction (above pitch so it never overlaps player cards) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] font-mono text-emerald-100/85">
+            <div className="flex items-center gap-2">
+              <span>Stamina:</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                Max
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#EAB308]" />
+                Mid
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                Low
+              </span>
+            </div>
+            <span>Attack →</span>
+          </div>
+
           {/* Horizontal Landscape Tactical Pitch (Attacking Left -> Right: GK on left, FWD on right) */}
           <div className="relative w-full aspect-[16/10] max-h-[430px] mx-auto rounded-xl overflow-hidden border border-emerald-900/80 bg-[#0E512E] select-none shadow-inner">
             {/* Vertical Mowed Grass Stripes (Landscape Pitch) */}
@@ -291,26 +311,6 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
               <path d="M 135 40 A 12 12 0 0 0 135 60" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="0.55" />
             </svg>
 
-            {/* Stamina Dot Legend + Attack Direction */}
-            <div className="absolute top-2 left-3 right-3 flex items-center justify-between text-[10px] font-mono text-emerald-100/85 pointer-events-none">
-              <div className="flex items-center gap-2">
-                <span>Stamina:</span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
-                  Max
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#EAB308]" />
-                  Mid
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
-                  Low
-                </span>
-              </div>
-              <span>Attack →</span>
-            </div>
-
             {/* 11 Ultra-Compact Starting Player Nodes: Shirt #, Position, Stamina Dot, Last Name, Form */}
             {slots.map((slot, idx) => {
               const player = starters[idx];
@@ -323,7 +323,7 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
 
               // Horizontal layout: x=GK(left)..FWD(right), y=top wing..bottom wing
               const leftPct = 8 + (slot.x / 100) * 84;
-              const topPct = 14 + (slot.y / 100) * 74;
+              const topPct = 10 + (slot.y / 100) * 80;
 
               return (
                 <button
@@ -558,9 +558,9 @@ export const SquadTacticsView: React.FC<SquadTacticsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSuggestion(null)}
-                  className="text-[11px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded"
+                  className="px-2.5 py-1 rounded-md border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-[11px] font-bold shrink-0 transition-colors"
                 >
-                  Dismiss
+                  Exit
                 </button>
               </div>
 

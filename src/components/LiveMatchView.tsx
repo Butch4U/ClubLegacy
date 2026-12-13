@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   FastForward,
   Lightbulb,
+  LogOut,
   Pause,
   Play,
   PlayCircle,
@@ -68,6 +69,7 @@ interface LiveMatchViewProps {
   homeLeaguePos?: number;
   homeTrophiesCount?: number;
   onComplete: (result: LiveMatchResult) => void;
+  onExitMatch?: () => void;
 }
 
 const MENTALITY_OPTIONS: { id: Mentality; label: string }[] = [
@@ -97,6 +99,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   homeLeaguePos = 4,
   homeTrophiesCount = 0,
   onComplete,
+  onExitMatch,
 }) => {
   const isUserHome = homeClub.id === userClubId;
   const userClub = isUserHome ? homeClub : awayClub;
@@ -130,6 +133,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   const [muted, setMuted] = useState(soundEngine.muted);
   const [videoPossBoost, setVideoPossBoost] = useState(false);
   const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
 
   // Real-time 1-second display clock for 10-minute live online matches (600s regular time)
   useEffect(() => {
@@ -846,16 +850,62 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
               </span>
             )}
           </div>
-          {isLiveOnlineMatch ? (
-            <span className="px-2.5 py-0.5 rounded bg-[#FF2800]/20 border border-[#FF2800]/50 text-[#FF7A63] font-bold">
-              ● LIVE
-            </span>
-          ) : (
-            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-              MATCHDAY
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isLiveOnlineMatch ? (
+              <span className="px-2.5 py-0.5 rounded bg-[#FF2800]/20 border border-[#FF2800]/50 text-[#FF7A63] font-bold">
+                ● LIVE
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+                MATCHDAY
+              </span>
+            )}
+            {onExitMatch && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (phase === 'FULLTIME') {
+                    handleFinishMatch();
+                  } else if (phase === 'PRE') {
+                    onExitMatch();
+                  } else {
+                    setConfirmExitOpen(true);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-md border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-[11px] font-sans font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Exit Match</span>
+              </button>
+            )}
+          </div>
         </div>
+        {confirmExitOpen && onExitMatch && (
+          <div className="rounded-lg border border-[#FF2800]/55 bg-[#1B0D14] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-200">
+              Leave live match and return to Club Hub?
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmExitOpen(false)}
+                className="px-3 py-1 rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800 font-semibold"
+              >
+                Stay in Match
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmExitOpen(false);
+                  onExitMatch();
+                }}
+                className="px-3 py-1 rounded-md bg-[#FF2800] hover:bg-[#FF3D1A] text-white font-bold"
+              >
+                Confirm Exit
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 sm:gap-5 flex-wrap justify-center">
           <div className="flex items-center gap-2.5">

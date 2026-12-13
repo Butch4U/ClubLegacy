@@ -205,10 +205,11 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close LiveOps modal"
-              className="p-2 rounded-lg border border-[#1B2D52] text-slate-300 hover:text-white hover:bg-[#1B2D52] transition-colors"
+              aria-label="Exit Shop and Settings"
+              className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-xs font-bold flex items-center gap-1 shrink-0 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Exit</span>
             </button>
           </div>
         </div>

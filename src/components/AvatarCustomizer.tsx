@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shuffle } from 'lucide-react';
+import { Shuffle, UserRound } from 'lucide-react';
 import {
   AvatarAccessory,
   AvatarExpression,
@@ -10,12 +10,16 @@ import {
   AvatarOutfit,
   ManagerAvatarConfig,
 } from '../types/game';
+import { MANAGER_NAME_MAX_LENGTH } from '../utils/contentFilter';
 import { ManagerAvatar } from './ManagerAvatar';
 
 interface AvatarCustomizerProps {
   value: ManagerAvatarConfig;
   onChange: (next: ManagerAvatarConfig) => void;
   compact?: boolean;
+  managerName?: string;
+  onManagerNameChange?: (name: string) => void;
+  managerNameError?: string | null;
 }
 
 const SKIN_TONES = [
@@ -111,6 +115,9 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
   value,
   onChange,
   compact = false,
+  managerName,
+  onManagerNameChange,
+  managerNameError,
 }) => {
   const hairOptions = value.gender === 'female' ? FEMALE_HAIR : MALE_HAIR;
 
@@ -147,6 +154,17 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
       <div className="md:col-span-4 rounded-xl border border-slate-800 bg-[#0B1117] p-5 flex flex-col items-center gap-4">
         <ManagerAvatar config={value} size={148} rounded="xl" />
 
+        {typeof managerName === 'string' && (
+          <div className="w-full text-center px-2">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[#38BDF8]">
+              Head Coach
+            </div>
+            <div className="text-sm font-bold text-white truncate mt-0.5">
+              {managerName.trim() || 'Manager Name'}
+            </div>
+          </div>
+        )}
+
         {/* Male / Female Toggle */}
         <div className="w-full grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#131B24] border border-slate-800">
           {(['male', 'female'] as const).map((g) => (
@@ -177,6 +195,46 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
 
       {/* Right Personalization Controls */}
       <div className="md:col-span-8 space-y-4">
+        {/* Manager Name Input (with profanity & anti-griefer validation) */}
+        {onManagerNameChange && (
+          <div className="rounded-xl border border-[#1B2D52] bg-[#0B1117] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="personalize-manager-name"
+                className="text-xs font-semibold text-white flex items-center gap-1.5"
+              >
+                <UserRound className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                <span>Manager Name</span>
+              </label>
+              <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                {(managerName ?? '').trim().length}/{MANAGER_NAME_MAX_LENGTH}
+              </span>
+            </div>
+            <input
+              id="personalize-manager-name"
+              type="text"
+              value={managerName ?? ''}
+              onChange={(e) => onManagerNameChange(e.target.value)}
+              maxLength={MANAGER_NAME_MAX_LENGTH}
+              placeholder="Enter your manager name (e.g. Alex Mercer)"
+              className={`w-full h-10 px-3 rounded-lg bg-[#060B16] border text-sm text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
+                managerNameError
+                  ? 'border-[#FF2800] focus:border-[#FF5733]'
+                  : 'border-[#1B2D52] focus:border-[#0088FF]'
+              }`}
+            />
+            {managerNameError ? (
+              <p role="alert" className="text-xs text-[#FF7A63] leading-snug">
+                {managerNameError}
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-400 leading-snug">
+                Choose a respectful football manager name. Profanities and griefer/impersonation names are blocked.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Skin Tone & Hair Color */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">

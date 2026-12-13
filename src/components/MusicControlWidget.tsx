@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Disc3, Music, Radio, Volume2, VolumeX, Waves } from 'lucide-react';
+import { Disc3, Music, Radio, Volume2, VolumeX, Waves, X } from 'lucide-react';
 import {
   FOOTBALL_TRACKS,
   FootballTrackId,
@@ -115,7 +115,7 @@ export const MusicControlWidget: React.FC<MusicControlWidgetProps> = ({ compact 
         <div
           role="dialog"
           aria-label="Football Soundtrack Mixer"
-          className="absolute right-0 mt-2 w-[285px] rounded-2xl border border-[#0088FF]/55 bg-[#0A1326]/98 backdrop-blur-md shadow-2xl shadow-black/70 p-3.5 space-y-3 z-[65]"
+          className="absolute top-full right-0 mt-2 w-[285px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[#0088FF]/55 bg-[#0A1326]/98 backdrop-blur-md shadow-2xl shadow-black/70 p-3.5 space-y-3 z-[65]"
         >
           {/* Header & Master Toggle */}
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#1B2D52]">
@@ -139,17 +139,28 @@ export const MusicControlWidget: React.FC<MusicControlWidgetProps> = ({ compact 
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => musicEngine.toggleEnabled()}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors shrink-0 ${
-                prefs.enabled
-                  ? 'bg-[#FF2800] hover:bg-[#FF3D1A] text-white'
-                  : 'bg-[#0088FF] hover:bg-[#1A9BFF] text-white'
-              }`}
-            >
-              {prefs.enabled ? 'Mute' : 'Play'}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => musicEngine.toggleEnabled()}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors shrink-0 ${
+                  prefs.enabled
+                    ? 'bg-[#FF2800] hover:bg-[#FF3D1A] text-white'
+                    : 'bg-[#0088FF] hover:bg-[#1A9BFF] text-white'
+                }`}
+              >
+                {prefs.enabled ? 'Mute' : 'Play'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Exit music settings"
+                className="px-2 py-1 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-[11px] font-bold flex items-center gap-1 transition-colors shrink-0"
+              >
+                <X className="w-3 h-3 shrink-0" />
+                <span>Exit</span>
+              </button>
+            </div>
           </div>
 
           {/* Volume Slider */}

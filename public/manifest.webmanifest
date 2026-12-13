@@ -12,13 +12,13 @@
       "origin": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app"
     }
   ],
-  "display": "standalone",
+  "display": "fullscreen",
   "display_override": [
-    "window-controls-overlay",
+    "fullscreen",
     "standalone",
     "minimal-ui"
   ],
-  "orientation": "any",
+  "orientation": "landscape",
   "theme_color": "#060B16",
   "background_color": "#060B16",
   "categories": [

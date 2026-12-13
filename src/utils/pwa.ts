@@ -20,9 +20,18 @@ const listeners = new Set<Listener>();
 let initialized = false;
 let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
 
+export const OFFICIAL_DOWNLOAD_ORIGIN = 'https://club-legacy.ai.studio';
+
+export function isOfficialClubLegacyDownloadHost(originOverride?: string): boolean {
+  const origin =
+    originOverride ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  return origin.trim().toLowerCase() === OFFICIAL_DOWNLOAD_ORIGIN;
+}
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   return (
+    window.matchMedia('(display-mode: fullscreen)').matches ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: window-controls-overlay)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
@@ -81,6 +90,10 @@ export function initPwaSupport(): void {
 
   const displayModeQuery = window.matchMedia('(display-mode: standalone)');
   displayModeQuery.addEventListener?.('change', () => {
+    emit({ isInstalled: detectStandalone() });
+  });
+  const fullscreenModeQuery = window.matchMedia('(display-mode: fullscreen)');
+  fullscreenModeQuery.addEventListener?.('change', () => {
     emit({ isInstalled: detectStandalone() });
   });
 

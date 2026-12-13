@@ -275,10 +275,11 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Support Desk"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+              aria-label="Exit Support Desk"
+              className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-xs font-bold flex items-center gap-1 shrink-0 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Exit</span>
             </button>
           </div>
         </div>

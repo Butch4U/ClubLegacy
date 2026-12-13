@@ -4,6 +4,7 @@ import {
   applyPwaUpdate,
   dismissPwaUpdate,
   getPwaState,
+  isOfficialClubLegacyDownloadHost,
   subscribePwaState,
   triggerPwaInstall,
 } from '../utils/pwa';
@@ -27,63 +28,87 @@ export function useOnlineStatus(): boolean {
   return pwa.isOnline;
 }
 
+/**
+ * App Download button — strictly rendered on https://club-legacy.ai.studio ONLY.
+ * Hidden on every other host/origin and when already running as an installed app.
+ */
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
 
-  if (isInstalled) return null;
+  // Enforce strict official domain allowlist: https://club-legacy.ai.studio ONLY
+  if (!isOfficialClubLegacyDownloadHost() || isInstalled) return null;
 
-  if (isInstallable) {
-    return (
+  const handleDownloadClick = async () => {
+    if (isInstallable) {
+      const accepted = await install();
+      if (!accepted) return;
+      return;
+    }
+    setShowInstallGuide(true);
+  };
+
+  return (
+    <>
       <button
         type="button"
-        onClick={() => void install()}
-        title="Install Club Legacy App"
-        className="px-2.5 py-1.5 rounded-md border border-[#0088FF]/55 bg-[#0088FF]/20 hover:bg-[#0088FF]/30 text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+        onClick={() => void handleDownloadClick()}
+        title="Download Club Legacy App"
+        className="px-2.5 py-1.5 rounded-md border border-[#0088FF]/60 bg-[#0088FF]/20 hover:bg-[#0088FF]/30 text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
       >
-        <Download className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden sm:inline">Install App</span>
-      </button>
-    );
-  }
-
-  if (isIOS) {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => setShowIOSGuide(true)}
-          title="Install on iPhone / iPad"
-          className="px-2.5 py-1.5 rounded-md border border-[#0088FF]/50 bg-[#0D1629] hover:border-[#0088FF] text-[#38BDF8] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
-        >
+        {isIOS ? (
           <Smartphone className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">Install</span>
-        </button>
+        ) : (
+          <Download className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span>Download App</span>
+      </button>
 
-        {showIOSGuide && (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4">
-            <div className="w-full max-w-sm rounded-xl border border-[#0088FF]/50 bg-[#0D1629] p-5 shadow-2xl space-y-3">
-              <h3 className="font-display text-xl font-bold text-white">Install Club Legacy</h3>
+      {showInstallGuide && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Club Legacy App"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[#0088FF]/50 bg-[#0D1629] p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-display text-xl font-bold text-white">Download Club Legacy</h3>
+              <button
+                type="button"
+                onClick={() => setShowInstallGuide(false)}
+                aria-label="Exit download guide"
+                className="px-2 py-1 rounded-md border border-[#1B2D52] text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#1B2D52] flex items-center gap-1 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Exit</span>
+              </button>
+            </div>
+            {isIOS ? (
               <p className="text-xs text-slate-300 leading-relaxed">
                 1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
                 <br />
-                2. Scroll down and tap <strong>Add to Home Screen</strong>.
+                2. Scroll down and tap <strong>Add to Home Screen</strong> to install Club Legacy in full screen.
               </p>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="w-full py-2 rounded-lg bg-[#0088FF] text-white text-xs font-bold hover:bg-[#1A9BFF] transition-colors"
-              >
-                Close
-              </button>
-            </div>
+            ) : (
+              <p className="text-xs text-slate-300 leading-relaxed">
+                1. Open your browser menu (<strong>⋮</strong> or <strong>Install</strong> icon in the address bar).
+                <br />
+                2. Select <strong>Install App</strong> or <strong>Add to Home Screen</strong> to launch Club Legacy in full screen.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowInstallGuide(false)}
+              className="w-full py-2 rounded-lg bg-[#0088FF] text-white text-xs font-bold hover:bg-[#1A9BFF] transition-colors"
+            >
+              Exit
+            </button>
           </div>
-        )}
-      </>
-    );
-  }
-
-  return null;
+        </div>
+      )}
+    </>
+  );
 };
 
 export const OfflineIndicator: React.FC = () => {
@@ -102,32 +127,39 @@ export const OfflineIndicator: React.FC = () => {
   );
 };
 
+/**
+ * In-flow status banner (never floats over sidebar buttons or page controls).
+ */
 export const PWAStatusBanner: React.FC = () => {
   const { isOnline, needRefresh } = usePWAInstall();
+  const [offlineDismissed, setOfflineDismissed] = useState(false);
 
-  if (isOnline && !needRefresh) return null;
+  const showOffline = !isOnline && !offlineDismissed;
+  if (!showOffline && !needRefresh) return null;
 
   return (
-    <div className="fixed bottom-3 left-3 z-[65] flex flex-col gap-2 max-w-xs">
-      {!isOnline && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-[#FF2800]/55 bg-[#0D1629]/95 backdrop-blur px-3 py-2 text-xs text-slate-100 shadow-xl"
-        >
+    <div className="w-full border-b border-[#1B2D52] bg-[#0A1326] px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 z-20">
+      {showOffline && (
+        <div role="status" className="flex items-center gap-2 text-xs text-slate-100 min-w-0">
           <span className="h-2 w-2 rounded-full bg-[#FF5733] animate-pulse shrink-0" />
-          <span className="leading-snug">
+          <span className="leading-snug truncate">
             Offline mode — saved career data is active.
           </span>
+          <button
+            type="button"
+            onClick={() => setOfflineDismissed(true)}
+            aria-label="Dismiss offline notice"
+            className="p-1 rounded text-slate-400 hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
       {needRefresh && (
-        <div
-          role="status"
-          className="flex items-center gap-2.5 rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-3 py-2 text-xs text-slate-100 shadow-xl"
-        >
+        <div role="status" className="flex items-center gap-2 text-xs text-slate-100 ml-auto">
           <RefreshCw className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-          <span className="flex-1 leading-snug">New version ready</span>
+          <span className="leading-snug whitespace-nowrap">New version ready</span>
           <button
             type="button"
             onClick={() => void applyPwaUpdate()}

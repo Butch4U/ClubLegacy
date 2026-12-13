@@ -16,11 +16,13 @@
   html,
   body,
   #root {
-    height: 100%;
+    min-height: 100dvh;
     width: 100%;
     margin: 0;
     padding: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     font-family: var(--font-sans);
     background-color: #060b16;
     color: #f1f5f9;
@@ -47,13 +49,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Full-App Landscape Stage: Electric Blue & Ferrari Red atmospheric racing-pitch dark canvas */
+/* Full-App Fullscreen Stage: scrollable full-bleed canvas across desktop and mobile */
 .landscape-stage {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100dvh;
-  overflow: hidden;
+  position: relative;
+  width: 100%;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   background-color: #060b16;
   background-image:
     radial-gradient(ellipse 60% 42% at 12% 0%, rgba(0, 136, 255, 0.16), transparent 65%),
@@ -64,14 +66,49 @@
 
 @media (orientation: portrait) and (max-width: 900px) {
   .landscape-stage.force-landscape {
+    position: fixed;
     top: 0;
     left: 0;
     right: auto;
     bottom: auto;
     width: 100dvh;
     height: 100dvw;
+    min-height: 0;
+    overflow: hidden;
     transform: rotate(90deg) translateY(-100%);
     transform-origin: top left;
+  }
+
+  .landscape-stage.force-landscape .landscape-shell {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .landscape-stage.force-landscape .landscape-aside {
+    position: relative;
+    height: 100%;
+    max-height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+  }
+
+  .landscape-stage.force-landscape .landscape-col {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .landscape-stage.force-landscape .landscape-scroll-area {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
   }
 }
 

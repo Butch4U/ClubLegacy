@@ -6,6 +6,18 @@ import http from 'http';
 import path from 'path';
 import nodemailer from 'nodemailer';
 import { GoogleGenAI, Type } from '@google/genai';
+import { isCloudSqlConfigured } from './src/db/index.ts';
+import {
+  deleteUserAccountRecord,
+  deleteUserClubsOnly,
+  getClubsForFirebaseUid,
+  getOrCreateUser,
+  hasBillingReceiptHash,
+  recordBillingReceipt,
+  recordSafetyIncident,
+  upsertClubForFirebaseUid,
+} from './src/db/clubRepository.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SUPPORT_RECIPIENT_EMAIL = 'devilz4thewin@gmail.com';
@@ -761,6 +773,23 @@ app.post('/api/billing/paypal/capture-order', billingLimiter, async (req, res) =
       .digest('hex')
       .slice(0, 48);
 
+    if (isCloudSqlConfigured()) {
+      try {
+        if (await hasBillingReceiptHash(orderTokenHash)) {
+          res.status(409).json({ ok: false, error: 'This PayPal order has already been credited.' });
+          return;
+        }
+        await recordBillingReceipt({
+          provider: 'paypal',
+          productId,
+          orderTokenHash,
+          priceEur: skuInfo.priceEur,
+        });
+      } catch (sqlErr) {
+        console.error('Could not persist PayPal receipt to Cloud SQL:', sqlErr);
+      }
+    }
+
     res.json({
       ok: true,
       provider: 'paypal',
@@ -852,6 +881,23 @@ app.post('/api/billing/verify-google-play', billingLimiter, async (req, res) => 
     if (verifiedGooglePlayTokens.size > 10000) {
       const oldest = verifiedGooglePlayTokens.values().next().value;
       if (oldest) verifiedGooglePlayTokens.delete(oldest);
+    }
+
+    if (isCloudSqlConfigured()) {
+      try {
+        if (await hasBillingReceiptHash(orderTokenHash)) {
+          res.status(409).json({ ok: false, error: 'This purchase token has already been credited.' });
+          return;
+        }
+        await recordBillingReceipt({
+          provider: 'google_play_twa',
+          productId,
+          orderTokenHash,
+          priceEur: skuInfo.priceEur,
+        });
+      } catch (sqlErr) {
+        console.error('Could not persist Google Play receipt to Cloud SQL:', sqlErr);
+      }
     }
 
     res.json({
@@ -1284,6 +1330,22 @@ app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
       }
     }
 
+    if (isCloudSqlConfigured()) {
+      try {
+        await recordSafetyIncident({
+          incidentId,
+          incidentType,
+          category,
+          reporterUid: reporterUid || undefined,
+          offenderUid,
+          strikeCount,
+          deliveryStatus,
+        });
+      } catch (sqlErr) {
+        console.error('Could not persist safety incident to Cloud SQL:', sqlErr);
+      }
+    }
+
     console.info(`[SAFETY ALERT ${incidentId}] ${severityTag} | ${category} | delivery=${deliveryStatus}`);
 
     res.json({
@@ -1296,6 +1358,127 @@ app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
   } catch (err) {
     console.error('Safety report error:', err);
     res.status(500).json({ error: 'Could not process safety report.' });
+  }
+});
+
+// Authenticated Cloud SQL (PostgreSQL) Manager Profile & Club Persistence Routes
+const sqlApiLimiter = createRateLimiter(60, 60_000);
+
+app.get('/api/sql/me', sqlApiLimiter, requireAuth, async (req: AuthRequest, res) => {
+  if (!isCloudSqlConfigured()) {
+    res.status(503).json({ ok: false, error: 'Service temporarily unavailable.' });
+    return;
+  }
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const displayName = typeof req.user!.name === 'string' ? req.user!.name : undefined;
+    const user = await getOrCreateUser({ uid, email, displayName });
+    const savedClubs = await getClubsForFirebaseUid(uid);
+    res.json({ ok: true, user, clubs: savedClubs });
+  } catch (error: unknown) {
+    console.error('Failed to fetch SQL manager profile:', error);
+    const message = error instanceof Error ? error.message : 'Failed to load profile.';
+    res.status(500).json({ ok: false, error: message });
+  }
+});
+
+app.post('/api/sql/me', sqlApiLimiter, requireAuth, async (req: AuthRequest, res) => {
+  if (!isCloudSqlConfigured()) {
+    res.status(503).json({ ok: false, error: 'Service temporarily unavailable.' });
+    return;
+  }
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 75) : undefined;
+    const friendCode =
+      typeof req.body?.friendCode === 'string' ? req.body.friendCode.trim().slice(0, 24) : undefined;
+    const language =
+      typeof req.body?.language === 'string' ? req.body.language.trim().slice(0, 12) : undefined;
+    const user = await getOrCreateUser({ uid, email, displayName, friendCode, language });
+    res.json({ ok: true, user });
+  } catch (error: unknown) {
+    console.error('Failed to sync SQL manager profile:', error);
+    const message = error instanceof Error ? error.message : 'Failed to sync profile.';
+    res.status(500).json({ ok: false, error: message });
+  }
+});
+
+app.put('/api/sql/clubs/:careerId', sqlApiLimiter, requireAuth, async (req: AuthRequest, res) => {
+  if (!isCloudSqlConfigured()) {
+    res.status(503).json({ ok: false, error: 'Service temporarily unavailable.' });
+    return;
+  }
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const careerId = String(req.params.careerId || '').trim().slice(0, 128);
+    const clubName = typeof req.body?.clubName === 'string' ? req.body.clubName.trim().slice(0, 80) : '';
+    const countryId = typeof req.body?.countryId === 'string' ? req.body.countryId.trim().slice(0, 40) : 'estonia';
+    const leagueKey = typeof req.body?.leagueKey === 'string' ? req.body.leagueKey.trim().slice(0, 40) : countryId;
+    const season = typeof req.body?.season === 'number' && Number.isFinite(req.body.season) ? req.body.season : 1;
+    const currentRound =
+      typeof req.body?.currentRound === 'number' && Number.isFinite(req.body.currentRound)
+        ? req.body.currentRound
+        : 1;
+    const ovr = typeof req.body?.ovr === 'number' && Number.isFinite(req.body.ovr) ? req.body.ovr : 74;
+    const budget = typeof req.body?.budget === 'number' && Number.isFinite(req.body.budget) ? req.body.budget : 0;
+    const encryptedState =
+      typeof req.body?.encryptedState === 'string' ? req.body.encryptedState.slice(0, 50_000) : undefined;
+
+    if (!careerId || !clubName) {
+      res.status(400).json({ ok: false, error: 'Invalid club payload.' });
+      return;
+    }
+
+    const club = await upsertClubForFirebaseUid(uid, email, {
+      careerId,
+      clubName,
+      countryId,
+      leagueKey,
+      season,
+      currentRound,
+      ovr,
+      budget,
+      encryptedState,
+    });
+    res.json({ ok: true, club });
+  } catch (error: unknown) {
+    console.error('Failed to save SQL club record:', error);
+    const message = error instanceof Error ? error.message : 'Failed to save club.';
+    res.status(500).json({ ok: false, error: message });
+  }
+});
+
+app.delete('/api/sql/user-data', sqlApiLimiter, requireAuth, async (req: AuthRequest, res) => {
+  if (!isCloudSqlConfigured()) {
+    res.json({ ok: true });
+    return;
+  }
+  try {
+    await deleteUserClubsOnly(req.user!.uid);
+    res.json({ ok: true });
+  } catch (error: unknown) {
+    console.error('Failed to delete SQL user data:', error);
+    const message = error instanceof Error ? error.message : 'Failed to delete user data.';
+    res.status(500).json({ ok: false, error: message });
+  }
+});
+
+app.delete('/api/sql/account', sqlApiLimiter, requireAuth, async (req: AuthRequest, res) => {
+  if (!isCloudSqlConfigured()) {
+    res.json({ ok: true });
+    return;
+  }
+  try {
+    await deleteUserAccountRecord(req.user!.uid);
+    res.json({ ok: true });
+  } catch (error: unknown) {
+    console.error('Failed to delete SQL account record:', error);
+    const message = error instanceof Error ? error.message : 'Failed to delete account.';
+    res.status(500).json({ ok: false, error: message });
   }
 });
 

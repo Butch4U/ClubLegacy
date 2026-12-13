@@ -617,6 +617,7 @@ export interface CareerState {
   dailyVideosDate?: string;
   dailyVideosWatched?: number;
   lastDailyIncomeDate?: string;
+  lastDailyMaintenanceDate?: string;
   videoBoostDate?: string;
   videoBoostsToday?: number;
   videoCashDate?: string;

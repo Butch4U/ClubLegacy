@@ -446,3 +446,185 @@ export function validateCleanText(
   }
   return { ok: true };
 }
+
+// Griefer, troll, hacker, scammer, and staff-impersonation terms (exact word tokens)
+const GRIEFER_EXACT_TOKENS = new Set<string>([
+  // Staff / Official impersonation
+  'admin', 'administrator', 'administraator', 'mod', 'moderator', 'moderaator',
+  'gm', 'gamemaster', 'dev', 'developer', 'owner', 'founder', 'staff', 'support',
+  'helpdesk', 'official', 'system', 'server', 'root', 'superuser', 'sysadmin',
+  'google', 'playstore', 'paypal', 'aistudio',
+  // Griefing, hacking, cheating, trolling, toxic handles
+  'grief', 'griefer', 'griefing', 'troll', 'troller', 'trolling', 'trollija',
+  'hack', 'hacker', 'hacking', 'hax', 'haxor', 'hakker', 'hakkija',
+  'cheat', 'cheater', 'cheating', 'aimbot', 'wallhack', 'exploit', 'exploiter',
+  'glitch', 'glitcher', 'bugabuser', 'scam', 'scammer', 'scamming', 'phish', 'phisher',
+  'spam', 'spammer', 'spamming', 'spamm', 'ddos', 'doser', 'crash', 'crasher',
+  'lagswitch', 'lagger', 'toxic', 'bully', 'harass', 'harasser', 'stalker',
+  'ruiner', 'sabotage', 'saboteur', 'smurf', 'wintrade', 'wintrader', 'thrower',
+  'feeder', 'afk', 'ragequit', 'crybaby', 'ezclap', 'getrekt', 'uninstall',
+  'noobkiller', 'bot', 'npc', 'fakeaccount', 'altaccount', 'anon', 'anonymous',
+  'null', 'undefined', 'deleted', 'deleteduser', 'banned', 'banme',
+  // Estonian griefer / fraud handles
+  'pettur', 'kelm', 'kiusaja', 'sohitegija', 'petis',
+]);
+
+// Unambiguous griefer / impersonation roots checked against space-stripped compact text
+const GRIEFER_COMPACT_SUBSTRINGS: string[] = [
+  'griefer', 'griefing', 'clublegacy', 'gamemaster', 'administrator', 'moderator',
+  'sysadmin', 'helpdesk', 'hacker', 'haxor', 'cheater', 'aimbot', 'wallhack',
+  'exploiter', 'glitcher', 'bugabuser', 'scammer', 'phisher', 'spammer',
+  'lagswitch', 'harasser', 'saboteur', 'wintrader', 'ragequit', 'noobkiller',
+  'fakeaccount', 'deleteduser', 'ddos', 'adminofficial', 'officialadmin',
+  'officialmod', 'officialdev', 'officialstaff', 'clublegacystaff', 'clublegacymod',
+  'trollmaster', 'trollking', 'trolllord', 'toxicplayer', 'pettur', 'sohitegija',
+];
+
+const URL_OR_CONTACT_PATTERN =
+  /(https?:\/\/|www\.|\.[a-z]{2,4}\b|discord\.gg|t\.me|telegram|whatsapp|instagram|snapchat|tiktok|@)/i;
+
+export function detectGrieferName(rawName: string): {
+  detected: boolean;
+  reason?: string;
+  term?: string;
+} {
+  const trimmed = rawName.trim();
+  if (!trimmed) return { detected: false };
+
+  // Block invisible / zero-width / control characters or zalgo combining marks (3+ marks in a row)
+  if (/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u0000-\u001F\u007F]/.test(trimmed)) {
+    return {
+      detected: true,
+      reason: 'Manager name cannot contain hidden or invisible characters.',
+    };
+  }
+  if (/[\u0300-\u036f]{3,}/.test(trimmed.normalize('NFD'))) {
+    return {
+      detected: true,
+      reason: 'Manager name cannot use distorted or glitch symbols.',
+    };
+  }
+
+  // Block links, social handles, and promotional spam
+  if (URL_OR_CONTACT_PATTERN.test(trimmed)) {
+    return {
+      detected: true,
+      reason: 'Manager name cannot contain links, social handles, or contact tags.',
+    };
+  }
+
+  // Block excessive repeating characters (e.g. "aaaaaa", "xxxxxx", "!!!!!!")
+  if (/(.)\1{4,}/i.test(trimmed)) {
+    return {
+      detected: true,
+      reason: 'Manager name cannot repeat the same character excessively.',
+    };
+  }
+
+  // Split tokens cleanly on whitespace, underscores, hyphens, and digits so "Admin_01", "H4ck3r99", "GM-Boss" are caught
+  const normalized = normalizeForModeration(trimmed);
+  const compact = normalizeCompact(trimmed);
+  const alphaTokens = normalized
+    .replace(/\d+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const rawTokens = trimmed
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+  for (const token of [...alphaTokens, ...rawTokens]) {
+    if (GRIEFER_EXACT_TOKENS.has(token)) {
+      return {
+        detected: true,
+        term: token,
+        reason: 'Griefer, troll, hacker, or staff-impersonation names are not allowed.',
+      };
+    }
+  }
+
+  // Catch staff-prefix handles like "admin123", "dev_boss", "gm_alex", "mod99"
+  const compactAlpha = compact.replace(/\d+/g, '');
+  if (/^(admin|mod|moderator|gm|dev|staff|official|grief|troll|hack|cheat|scam|spam|toxic|bot)$/.test(compactAlpha)) {
+    return {
+      detected: true,
+      term: compactAlpha,
+      reason: 'Griefer, troll, hacker, or staff-impersonation names are not allowed.',
+    };
+  }
+
+  for (const sub of GRIEFER_COMPACT_SUBSTRINGS) {
+    if (compact.includes(sub) || compactAlpha.includes(sub)) {
+      return {
+        detected: true,
+        term: sub,
+        reason: 'Griefer, troll, hacker, or staff-impersonation names are not allowed.',
+      };
+    }
+  }
+
+  return { detected: false };
+}
+
+export const MANAGER_NAME_MIN_LENGTH = 2;
+export const MANAGER_NAME_MAX_LENGTH = 28;
+
+/**
+ * Strict manager name validator used in Manager Personalization, Onboarding, and Registration.
+ * Blocks profanity, illegal content, griefer/troll/hacker names, and staff impersonation.
+ */
+export function validateManagerName(rawName: string): { ok: boolean; error?: string } {
+  const trimmed = rawName.trim();
+  if (trimmed.length < MANAGER_NAME_MIN_LENGTH) {
+    return {
+      ok: false,
+      error: `Manager name must be at least ${MANAGER_NAME_MIN_LENGTH} characters.`,
+    };
+  }
+  if (trimmed.length > MANAGER_NAME_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Manager name must be ${MANAGER_NAME_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+
+  // Must contain at least 2 real letters (supports Latin, accented European, and Cyrillic letters)
+  const letterCount = (trimmed.match(/[a-zA-Z\u00C0-\u024F\u0400-\u04FF]/g) ?? []).length;
+  if (letterCount < 2) {
+    return {
+      ok: false,
+      error: 'Manager name must include at least 2 letters.',
+    };
+  }
+
+  // Reject excessive symbols / non-name punctuation
+  if (!/^[a-zA-Z0-9\u00C0-\u024F\u0400-\u04FF .'\-]+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Use letters, numbers, spaces, hyphens, periods, or apostrophes only.',
+    };
+  }
+
+  const cleanCheck = checkContentModeration(trimmed, 'Manager name');
+  if (!cleanCheck.allowed) {
+    return {
+      ok: false,
+      error: cleanCheck.reason ?? 'Manager name contains inappropriate language.',
+    };
+  }
+
+  const grieferCheck = detectGrieferName(trimmed);
+  if (grieferCheck.detected) {
+    return {
+      ok: false,
+      error:
+        grieferCheck.reason ??
+        'Griefer, troll, or impersonation names are not allowed. Please choose a respectful manager name.',
+    };
+  }
+
+  return { ok: true };
+}
+

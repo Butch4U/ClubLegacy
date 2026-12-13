@@ -42,9 +42,9 @@ export default defineConfig(() => {
           lang: 'en',
           theme_color: '#060B16',
           background_color: '#060B16',
-          display: 'standalone',
-          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
-          orientation: 'any',
+          display: 'fullscreen',
+          display_override: ['fullscreen', 'standalone', 'minimal-ui'],
+          orientation: 'landscape',
           start_url: '/',
           scope: '/',
           scope_extensions: [
