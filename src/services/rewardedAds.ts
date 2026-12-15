@@ -1,6 +1,7 @@
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getLocalDateKey } from '../data/liveOpsCatalog';
+import { musicEngine } from '../utils/musicEngine';
 
 export type RewardedAdProvider = 'admob_twa' | 'google_h5_ads' | 'sponsor_preview';
 
@@ -9,11 +10,13 @@ interface AndroidAdMobBridge {
 }
 
 interface H5AdBreakOptions {
-  type: 'reward';
+  type: 'reward' | 'next' | 'browse' | 'pause' | 'start';
   name: string;
-  beforeReward: (showAdFn: () => void) => void;
-  adViewed: () => void;
-  adDismissed: () => void;
+  beforeAd?: () => void;
+  afterAd?: () => void;
+  beforeReward?: (showAdFn: () => void) => void;
+  adViewed?: () => void;
+  adDismissed?: () => void;
   adBreakDone?: (placementInfo: { breakStatus?: string }) => void;
 }
 
@@ -21,6 +24,8 @@ export const GOOGLE_PUBLISHER_ID = 'pub-6347791058416680';
 export const GOOGLE_ADSENSE_CLIENT_ID =
   (import.meta.env.VITE_GOOGLE_ADSENSE_CLIENT as string | undefined) ||
   'ca-pub-6347791058416680';
+export const GOOGLE_ADSENSE_BANNER_SLOT =
+  (import.meta.env.VITE_GOOGLE_ADSENSE_BANNER_SLOT as string | undefined) || '';
 
 interface H5AdConfigOptions {
   preloadAdBreaks?: 'on' | 'auto';
@@ -39,19 +44,53 @@ declare global {
 }
 
 let h5PreloadInitialized = false;
+let h5AdsReady = false;
 
 export function initRewardedAds(): void {
   if (typeof window === 'undefined' || h5PreloadInitialized) return;
   h5PreloadInitialized = true;
-  if (typeof window.adConfig === 'function') {
-    try {
-      window.adConfig({
-        preloadAdBreaks: 'on',
-        sound: 'on',
-      });
-    } catch {
-      // Safe no-op if ad script is unavailable
-    }
+
+  // Ensure the global adsbygoogle queue & H5 shims always exist
+  window.adsbygoogle = window.adsbygoogle || [];
+  if (typeof window.adConfig !== 'function') {
+    window.adBreak = window.adConfig = function (o: unknown) {
+      try {
+        window.adsbygoogle?.push(o);
+      } catch {
+        // Safe no-op when offline or blocked
+      }
+    };
+  }
+
+  try {
+    window.adConfig({
+      preloadAdBreaks: 'on',
+      sound: 'on',
+      onReady: () => {
+        h5AdsReady = true;
+      },
+    });
+  } catch {
+    // Safe no-op if ad script is unavailable
+  }
+}
+
+/**
+ * Safely triggers a single Google AdSense display unit render for a visible <ins class="adsbygoogle"> element.
+ */
+export function pushDisplayAdSlot(insEl: HTMLElement | null): boolean {
+  if (typeof window === 'undefined' || !insEl) return false;
+  if (insEl.getAttribute('data-club-ad-pushed') === '1') return false;
+  if (insEl.getAttribute('data-adsbygoogle-status')) return false;
+  if (insEl.offsetWidth < 110) return false;
+
+  insEl.setAttribute('data-club-ad-pushed', '1');
+  try {
+    window.adsbygoogle = window.adsbygoogle || [];
+    window.adsbygoogle.push({});
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -84,7 +123,7 @@ export function getAdProviderLabel(provider: RewardedAdProvider): string {
 
 /**
  * Attempts to trigger a native Android AdMob or Google H5 Games Ads rewarded placement.
- * Includes strict startup & playback watchdogs so an ad placement can never hang or freeze.
+ * Includes strict startup & playback watchdogs + audio ducking so an ad placement can never hang or overlap audio.
  * Falls back smoothly to { handled: false, provider: 'sponsor_preview' } so the 5s interactive preview runs.
  */
 export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
@@ -96,6 +135,8 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
     return { handled: false, completed: false, provider: 'sponsor_preview' };
   }
 
+  initRewardedAds();
+
   // Layer 1: Android TWA native AdMob JS Bridge
   if (window.AndroidAdMob && typeof window.AndroidAdMob.showRewardedAd === 'function') {
     const unitId =
@@ -104,11 +145,13 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
     return new Promise((resolve) => {
       let settled = false;
       let timerId: number | null = null;
+      musicEngine.setDucked(true);
       const finish = (handled: boolean, completed: boolean) => {
         if (settled) return;
         settled = true;
         if (timerId !== null) window.clearTimeout(timerId);
         delete window.__clubLegacyAdCallback;
+        musicEngine.setDucked(false);
         resolve({
           handled,
           completed,
@@ -141,6 +184,7 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
         settled = true;
         if (startupTimerId !== null) window.clearTimeout(startupTimerId);
         if (playbackWatchdogId !== null) window.clearTimeout(playbackWatchdogId);
+        musicEngine.setDucked(false);
         resolve({
           handled,
           completed,
@@ -152,13 +196,19 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
         window.adBreak!({
           type: 'reward',
           name: `club_legacy_${rewardMode}`,
+          beforeAd: () => {
+            musicEngine.setDucked(true);
+          },
+          afterAd: () => {
+            musicEngine.setDucked(false);
+          },
           beforeReward: (showAdFn) => {
             // Ad is ready and opening — switch from startup timeout to playback watchdog
             if (startupTimerId !== null) {
               window.clearTimeout(startupTimerId);
               startupTimerId = null;
             }
-            playbackWatchdogId = window.setTimeout(() => finish(false, false), 25_000);
+            playbackWatchdogId = window.setTimeout(() => finish(false, false), 30_000);
             try {
               showAdFn();
             } catch {
@@ -185,8 +235,8 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
       }
 
       // If H5 SDK doesn't open an ad promptly (or is offline/blocked), fall back cleanly to 5s Sponsor Preview
-      const sdkLoaded = Boolean(window.adsbygoogle?.loaded);
-      startupTimerId = window.setTimeout(() => finish(false, false), sdkLoaded ? 3_500 : 1_200);
+      const sdkLoaded = h5AdsReady || Boolean(window.adsbygoogle?.loaded);
+      startupTimerId = window.setTimeout(() => finish(false, false), sdkLoaded ? 3_500 : 1_400);
     });
   }
 

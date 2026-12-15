@@ -69,9 +69,12 @@ export const PWAInstallButton: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label="Download Club Legacy App"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowInstallGuide(false);
+          }}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-2 sm:p-4 overflow-hidden"
         >
-          <div className="w-full max-w-sm rounded-xl border border-[#0088FF]/50 bg-[#0D1629] p-5 shadow-2xl space-y-3">
+          <div className="w-full max-w-sm max-h-full overflow-y-auto modal-scroll-body rounded-xl border border-[#0088FF]/50 bg-[#0D1629] p-4 sm:p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-display text-xl font-bold text-white">Download Club Legacy</h3>
               <button

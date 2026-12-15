@@ -532,11 +532,42 @@ export interface AcademyProspect {
   name: string;
   nationality: string;
   position: Position;
-  age: number;
+  age: number; // 16+
   rating: number;
   potential: number;
-  progress: number; // 0 to 100 -> ready to promote at 100
+  progress: number; // 0 to 100 -> ready to hire/sell at 100
   trait: string;
+  preferredFoot?: 'Right' | 'Left' | 'Both';
+  skills?: PlayerSkills;
+  enrolledAtMs?: number;
+  enrolledDateKey?: string;
+  trainingDaysRequired?: number; // 10 days standard, 8 days if PRODIGY
+  bonusTrainingDays?: number; // extra training days from video fast-track / admin
+  isProdigy?: boolean;
+  prodigyBreakthroughDay?: number; // optional scheduled breakthrough day (2..6)
+  prodigyNotified?: boolean;
+  sellValue?: number;
+}
+
+export interface YouthIntakeCandidate {
+  id: string;
+  name: string;
+  nationality: string;
+  position: Position;
+  age: number; // 16..19
+  rating: number;
+  potential: number;
+  trait: string;
+  preferredFoot: 'Right' | 'Left' | 'Both';
+  skills: PlayerSkills;
+  signed?: boolean;
+}
+
+export interface DailyYouthIntakeState {
+  dateKey: string; // YYYY-MM-DD
+  candidates: YouthIntakeCandidate[]; // 3 distinct options each day
+  signedCount: number; // 0 -> next free, 1 -> next €2.99, 2 -> next €5.99
+  unlockedPaidSlots?: number; // paid slots already purchased today if pending selection
 }
 
 export type AchievementCategory =
@@ -629,6 +660,7 @@ export interface CareerState {
   inbox: InboxMessage[];
   transferMarket: TransferTarget[];
   academy: AcademyProspect[];
+  dailyYouthIntake?: DailyYouthIntakeState;
   achievements: Achievement[];
   trainingDoneThisRound: boolean;
   scoutCooldown: boolean;
@@ -701,5 +733,6 @@ export type ActiveTab =
   | 'matchday'
   | 'transfers'
   | 'training'
+  | 'academy'
   | 'campus'
   | 'competitions';

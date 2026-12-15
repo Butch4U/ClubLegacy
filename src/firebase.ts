@@ -30,6 +30,7 @@ import {
   clearAllClubLegacyLocalStorage,
   encryptUserPrivateData,
 } from './utils/cryptoVault';
+import { generateRandomFunnyManagerName } from './utils/funnyManagerNames';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -204,11 +205,14 @@ export async function ensureUserProfiles(
   provider: LoginProviderTag,
   language: string,
   clubName = 'Free Agent',
-  clubOvr = 74
+  clubOvr = 74,
+  preferredManagerName?: string
 ): Promise<SyncedUserAccount> {
   const uid = user.uid;
-  const rawName = (user.displayName || user.email?.split('@')[0] || 'Manager').trim();
-  const displayName = (rawName || 'Manager').slice(0, 75);
+  const preferredClean = (preferredManagerName || '').trim().slice(0, 75);
+  let displayName =
+    preferredClean ||
+    generateRandomFunnyManagerName();
   const safeClubName = ((clubName || 'Free Agent').trim() || 'Free Agent').slice(0, 75);
   const safeLanguage = ((language || 'en').trim() || 'en').slice(0, 12);
   const email = (user.email || '').trim().slice(0, 190);
@@ -236,20 +240,37 @@ export async function ensureUserProfiles(
   let moderationStrikes = 0;
   let chatSuspended = false;
 
-  // Encrypt minimal private account vault using AES-256-GCM
-  let encryptedVault = '';
-  try {
-    encryptedVault = await encryptUserPrivateData(
-      uid,
-      JSON.stringify({ displayName, language: safeLanguage, provider })
-    );
-  } catch {
-    encryptedVault = '';
-  }
-
   // Strict Data Minimization: store ONLY essential account fields on users/{uid}
+  // Preserve existing custom/funny manager name if no explicit preferredManagerName was passed
   try {
     const snap = await getDoc(userDocRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      if (!preferredClean && typeof data.displayName === 'string' && data.displayName.trim().length >= 2) {
+        displayName = data.displayName.trim().slice(0, 75);
+      }
+      if (typeof data.friendCode === 'string' && data.friendCode.length >= 6) {
+        existingFriendCode = data.friendCode;
+      }
+      if (typeof data.moderationStrikes === 'number' && data.moderationStrikes >= 0) {
+        moderationStrikes = data.moderationStrikes;
+      }
+      if (typeof data.chatSuspended === 'boolean') {
+        chatSuspended = data.chatSuspended;
+      }
+    }
+
+    // Encrypt minimal private account vault using AES-256-GCM
+    let encryptedVault = '';
+    try {
+      encryptedVault = await encryptUserPrivateData(
+        uid,
+        JSON.stringify({ displayName, language: safeLanguage, provider })
+      );
+    } catch {
+      encryptedVault = '';
+    }
+
     if (!snap.exists()) {
       await setDoc(userDocRef, {
         uid,
@@ -265,16 +286,6 @@ export async function ensureUserProfiles(
         updatedAt: serverTimestamp(),
       });
     } else {
-      const data = snap.data();
-      if (typeof data.friendCode === 'string' && data.friendCode.length >= 6) {
-        existingFriendCode = data.friendCode;
-      }
-      if (typeof data.moderationStrikes === 'number' && data.moderationStrikes >= 0) {
-        moderationStrikes = data.moderationStrikes;
-      }
-      if (typeof data.chatSuspended === 'boolean') {
-        chatSuspended = data.chatSuspended;
-      }
       await updateDoc(userDocRef, {
         displayName,
         language: safeLanguage,
@@ -358,6 +369,67 @@ export async function ensureUserProfiles(
     moderationStrikes,
     chatSuspended,
   };
+}
+
+/**
+ * Syncs a manager's updated custom display name across all public Firestore records
+ * (users, publicProfiles, friendCodes) so other players see the new name immediately.
+ */
+export async function updatePublicManagerName(
+  account: SyncedUserAccount,
+  newName: string,
+  clubName: string,
+  language: string
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== account.uid) return;
+  const displayName = newName.trim().slice(0, 75);
+  if (!displayName) return;
+  const safeClubName = ((clubName || 'Free Agent').trim() || 'Free Agent').slice(0, 75);
+  const safeLanguage = ((language || 'en').trim() || 'en').slice(0, 12);
+
+  let encryptedVault = '';
+  try {
+    encryptedVault = await encryptUserPrivateData(
+      account.uid,
+      JSON.stringify({ displayName, language: safeLanguage, provider: account.provider })
+    );
+  } catch {
+    encryptedVault = '';
+  }
+
+  const tasks: Promise<unknown>[] = [
+    updateDoc(doc(db, 'users', account.uid), {
+      displayName,
+      ...(encryptedVault ? { encryptedVault } : {}),
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined),
+    updateDoc(doc(db, 'publicProfiles', account.uid), {
+      displayName,
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined),
+  ];
+
+  if (account.friendCode) {
+    tasks.push(
+      updateDoc(doc(db, 'friendCodes', account.friendCode), {
+        displayName,
+        clubName: safeClubName,
+      }).catch(() => undefined)
+    );
+  }
+
+  tasks.push(
+    authFetch('/api/sql/me', {
+      method: 'POST',
+      body: JSON.stringify({
+        displayName,
+        friendCode: account.friendCode,
+        language: safeLanguage,
+      }),
+    }).catch(() => undefined)
+  );
+
+  await Promise.all(tasks);
 }
 
 /**

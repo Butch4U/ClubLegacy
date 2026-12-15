@@ -166,12 +166,12 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="sponsor-video-title"
-      className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
+      className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 overflow-hidden"
     >
-      <div className="w-full max-w-xl max-h-full overflow-y-auto rounded-xl border-2 border-[#0088FF]/60 bg-[#0D1629] shadow-2xl shadow-[#0088FF]/20 my-auto">
+      <div className="w-full max-w-xl max-h-full flex flex-col overflow-hidden rounded-xl border-2 border-[#0088FF]/60 bg-[#0D1629] shadow-2xl shadow-[#0088FF]/20">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#1B2D52] flex items-center justify-between gap-4">
-          <div>
+        <div className="px-4 sm:px-5 py-2.5 sm:py-3.5 border-b border-[#1B2D52] flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-mono text-[#38BDF8]">{copy.partnerLabel}</p>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0088FF]/20 border border-[#0088FF]/40 text-[10px] font-mono text-[#38BDF8]">
@@ -179,7 +179,7 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
                 {getAdProviderLabel(activeProvider)}
               </span>
             </div>
-            <h3 id="sponsor-video-title" className="font-display text-2xl font-bold text-white leading-tight mt-0.5">
+            <h3 id="sponsor-video-title" className="font-display text-lg sm:text-2xl font-bold text-white leading-tight mt-0.5 truncate">
               {copy.title}
             </h3>
           </div>
@@ -187,73 +187,75 @@ export const SponsorVideoModal: React.FC<SponsorVideoModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close video player"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Rewarded Ad / Broadcast Sponsor Video Viewport */}
-        <div className="relative aspect-video bg-[#060B16] overflow-hidden">
-          <img
-            src={copy.image ?? ASSETS.campusAerial}
-            alt="Club matchday partner showcase"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover transition-transform duration-500"
-            style={{ transform: `scale(${1 + progressPct * 0.0008})` }}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#060B16] via-[#060B16]/50 to-transparent" />
+        <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body">
+          <div className="relative h-44 sm:h-64 bg-[#060B16] overflow-hidden">
+            <img
+              src={copy.image ?? ASSETS.campusAerial}
+              alt="Club matchday partner showcase"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover transition-transform duration-500"
+              style={{ transform: `scale(${1 + progressPct * 0.0008})` }}
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#060B16] via-[#060B16]/50 to-transparent" />
 
-          <div className="absolute inset-0 p-6 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs font-mono text-slate-200">
-              <span>{getAdProviderLabel(activeProvider)}</span>
-              <span className="tabular-nums">
-                {nativeDismissed
-                  ? 'Dismissed early'
-                  : finished
-                  ? 'Completed'
-                  : `${secondsLeft}s remaining`}
-              </span>
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                {finished ? (
-                  <CheckCircle2 className="w-8 h-8 text-[#38BDF8] shrink-0" />
-                ) : (
-                  <PlayCircle className="w-8 h-8 text-[#FF5733] shrink-0" />
-                )}
-                <div>
-                  <div className="font-display text-3xl font-bold text-white leading-none">
-                    {nativeDismissed
-                      ? 'Video Closed Early'
-                      : finished
-                      ? copy.headlineDone
-                      : copy.headlineRunning}
-                  </div>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {nativeDismissed
-                      ? 'Watch the full rewarded video to claim your bonus.'
-                      : finished
-                      ? copy.descDone
-                      : copy.descRunning}
-                  </p>
-                </div>
+            <div className="absolute inset-0 p-4 sm:p-6 flex flex-col justify-between">
+              <div className="flex items-center justify-between text-xs font-mono text-slate-200">
+                <span>{getAdProviderLabel(activeProvider)}</span>
+                <span className="tabular-nums">
+                  {nativeDismissed
+                    ? 'Dismissed early'
+                    : finished
+                    ? 'Completed'
+                    : `${secondsLeft}s remaining`}
+                </span>
               </div>
 
-              {/* Video Progress Bar */}
-              <div className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#0088FF] to-[#FF2800] transition-[width] duration-100"
-                  style={{ width: `${progressPct}%` }}
-                />
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-3">
+                  {finished ? (
+                    <CheckCircle2 className="w-7 h-7 sm:w-8 sm:h-8 text-[#38BDF8] shrink-0" />
+                  ) : (
+                    <PlayCircle className="w-7 h-7 sm:w-8 sm:h-8 text-[#FF5733] shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-display text-xl sm:text-3xl font-bold text-white leading-none truncate">
+                      {nativeDismissed
+                        ? 'Video Closed Early'
+                        : finished
+                        ? copy.headlineDone
+                        : copy.headlineRunning}
+                    </div>
+                    <p className="text-xs text-slate-300 mt-1 line-clamp-2">
+                      {nativeDismissed
+                        ? 'Watch the full rewarded video to claim your bonus.'
+                        : finished
+                        ? copy.descDone
+                        : copy.descRunning}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Video Progress Bar */}
+                <div className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#0088FF] to-[#FF2800] transition-[width] duration-100"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-4 border-t border-[#1B2D52] flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-5 py-3 border-t border-[#1B2D52] flex items-center justify-between gap-3 shrink-0">
           <span className="text-xs text-slate-400">
             {nativeDismissed
               ? 'No reward granted.'

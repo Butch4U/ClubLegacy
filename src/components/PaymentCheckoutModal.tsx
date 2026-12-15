@@ -110,11 +110,11 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[#0088FF]/50 bg-[#0A1224] shadow-2xl shadow-[#0088FF]/20 overflow-hidden my-auto">
+      <div className="w-full max-w-lg max-h-full rounded-2xl border border-[#0088FF]/50 bg-[#0A1224] shadow-2xl shadow-[#0088FF]/20 overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#1B2D52] bg-gradient-to-r from-[#0D1A36] via-[#0F1B33] to-[#1D0F24] flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-[#1B2D52] bg-gradient-to-r from-[#0D1A36] via-[#0F1B33] to-[#1D0F24] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#0088FF]/20 border border-[#0088FF]/40 flex items-center justify-center text-[#38BDF8] shrink-0">
               <ShieldCheck className="w-5 h-5" />
@@ -143,7 +143,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-4 overflow-y-auto modal-scroll-body">
           {/* Order Summary */}
           <div className="rounded-xl border border-[#1B2D52] bg-[#0D172B] p-4 space-y-2.5">
             <div className="flex items-baseline justify-between gap-3">

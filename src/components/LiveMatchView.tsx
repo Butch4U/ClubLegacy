@@ -365,7 +365,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
 
         // Compute dynamic attack / defense ratings (includes Sharpness 0-5, Readiness, & OSM Line Tactics)
         const userStarters = activeXIRef.current
-          .map((id) => userClub.squad.find((p) => p.id === id))
+          .map((id) => playerMap.get(id))
           .filter((p): p is Player => Boolean(p));
 
         const userAvgRating =
@@ -672,66 +672,105 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     internalMatchMode,
   ]);
 
-  // Smooth 60fps 2D Tactical Pitch Canvas Renderer
+  // Smooth 60fps 2D Tactical Pitch Canvas Renderer (with cached static pitch & visibility throttling)
   useEffect(() => {
     let frameId = 0;
     const homeSlots = FORMATION_SLOTS[homeClub.tactics.formation];
     const awaySlots = FORMATION_SLOTS[awayClub.tactics.formation];
+    const homeTextColor = isLightColor(activeHomeKit.primaryColor) ? '#0B1117' : '#FFFFFF';
+    const awayTextColor = isLightColor(activeAwayKit.primaryColor) ? '#0B1117' : '#FFFFFF';
+
+    let cachedCtx: CanvasRenderingContext2D | null = null;
+    let pitchCache: HTMLCanvasElement | null = null;
+    let cachedW = 0;
+    let cachedH = 0;
+
+    const ensurePitchCache = (w: number, h: number) => {
+      if (pitchCache && cachedW === w && cachedH === h) return pitchCache;
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext('2d');
+      if (!octx) return null;
+
+      // Draw static pitch stripes once per dimension
+      const stripes = 10;
+      const stripeW = w / stripes;
+      for (let i = 0; i < stripes; i++) {
+        octx.fillStyle = i % 2 === 0 ? '#124D2E' : '#155835';
+        octx.fillRect(stripeW * i, 0, stripeW + 1, h);
+      }
+
+      // Draw static chalk pitch lines once per dimension
+      octx.strokeStyle = 'rgba(255,255,255,0.42)';
+      octx.lineWidth = 1.6;
+      const pad = 16;
+      octx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+      octx.beginPath();
+      octx.moveTo(w / 2, pad);
+      octx.lineTo(w / 2, h - pad);
+      octx.stroke();
+      octx.beginPath();
+      octx.arc(w / 2, h / 2, h * 0.14, 0, Math.PI * 2);
+      octx.stroke();
+      octx.strokeRect(pad, h * 0.24, w * 0.13, h * 0.52);
+      octx.strokeRect(pad, h * 0.37, w * 0.045, h * 0.26);
+      octx.strokeRect(w - pad - w * 0.13, h * 0.24, w * 0.13, h * 0.52);
+      octx.strokeRect(w - pad - w * 0.045, h * 0.37, w * 0.045, h * 0.26);
+
+      pitchCache = off;
+      cachedW = w;
+      cachedH = h;
+      return pitchCache;
+    };
 
     const render = (now: number) => {
+      if (document.hidden) {
+        frameId = requestAnimationFrame(render);
+        return;
+      }
       const canvas = canvasRef.current;
       if (!canvas) {
         frameId = requestAnimationFrame(render);
         return;
       }
-      const ctx = canvas.getContext('2d');
+      if (!cachedCtx || cachedCtx.canvas !== canvas) {
+        cachedCtx = canvas.getContext('2d');
+      }
+      const ctx = cachedCtx;
       if (!ctx) return;
 
       const w = canvas.width;
       const h = canvas.height;
+      const pad = 16;
 
       // Smoothly interpolate ball
       const b = ballRef.current;
       b.x += (b.targetX - b.x) * 0.055;
       b.y += (b.targetY - b.y) * 0.055;
 
-      // Draw pitch stripes
-      const stripes = 10;
-      for (let i = 0; i < stripes; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#124D2E' : '#155835';
-        ctx.fillRect((w / stripes) * i, 0, w / stripes + 1, h);
+      // Blit cached pitch background in a single GPU call
+      const bg = ensurePitchCache(w, h);
+      if (bg) {
+        ctx.drawImage(bg, 0, 0);
       }
-
-      // Chalk pitch lines
-      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-      ctx.lineWidth = 1.6;
-      const pad = 16;
-      ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
-      // Halfway line & circle
-      ctx.beginPath();
-      ctx.moveTo(w / 2, pad);
-      ctx.lineTo(w / 2, h - pad);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, h * 0.14, 0, Math.PI * 2);
-      ctx.stroke();
-      // Left penalty box
-      ctx.strokeRect(pad, h * 0.24, w * 0.13, h * 0.52);
-      ctx.strokeRect(pad, h * 0.37, w * 0.045, h * 0.26);
-      // Right penalty box
-      ctx.strokeRect(w - pad - w * 0.13, h * 0.24, w * 0.13, h * 0.52);
-      ctx.strokeRect(w - pad - w * 0.045, h * 0.37, w * 0.045, h * 0.26);
 
       // Compute dynamic team shift based on ball X
       const ballNormX = (b.x - 50) / 50; // -1..1
       const ballNormY = (b.y - 50) / 50;
       const t = now * 0.0022;
 
+      ctx.font = '600 8px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2;
+
       const drawPlayerDot = (
         px: number,
         py: number,
         fill: string,
         ring: string,
+        textColor: string,
         numberLabel: string
       ) => {
         ctx.beginPath();
@@ -743,20 +782,17 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         ctx.arc(px, py, 7.5, 0, Math.PI * 2);
         ctx.fillStyle = fill;
         ctx.fill();
-        ctx.lineWidth = 2;
         ctx.strokeStyle = ring;
         ctx.stroke();
 
-        ctx.fillStyle = isLightColor(fill) ? '#0B1117' : '#FFFFFF';
-        ctx.font = '600 8px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.fillStyle = textColor;
         ctx.fillText(numberLabel, px, py + 0.5);
       };
 
       // Home team (attacks right)
       const activeHomeSlots = isUserHome ? FORMATION_SLOTS[liveTacticsRef.current.formation] : homeSlots;
-      activeHomeSlots.forEach((slot, idx) => {
+      for (let idx = 0; idx < activeHomeSlots.length; idx++) {
+        const slot = activeHomeSlots[idx];
         const isGk = slot.role === 'GK';
         const shiftX = isGk ? ballNormX * 3 : ballNormX * 16 + Math.sin(t + idx * 1.3) * 1.6;
         const shiftY = isGk ? ballNormY * 7 : ballNormY * 9 + Math.cos(t * 0.9 + idx) * 1.8;
@@ -767,13 +803,15 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           pad + ((h - pad * 2) * yPct) / 100,
           activeHomeKit.primaryColor,
           activeHomeKit.secondaryColor,
+          homeTextColor,
           String(idx + 1)
         );
-      });
+      }
 
       // Away team (attacks left, mirrored X)
       const activeAwaySlots = !isUserHome ? FORMATION_SLOTS[liveTacticsRef.current.formation] : awaySlots;
-      activeAwaySlots.forEach((slot, idx) => {
+      for (let idx = 0; idx < activeAwaySlots.length; idx++) {
+        const slot = activeAwaySlots[idx];
         const isGk = slot.role === 'GK';
         const mirroredX = 100 - slot.x;
         const shiftX = isGk ? ballNormX * 3 : ballNormX * 16 + Math.cos(t + idx * 1.1) * 1.6;
@@ -785,9 +823,10 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           pad + ((h - pad * 2) * yPct) / 100,
           activeAwayKit.primaryColor,
           activeAwayKit.secondaryColor,
+          awayTextColor,
           String(idx + 1)
         );
-      });
+      }
 
       // Draw ball
       const bx = pad + ((w - pad * 2) * b.x) / 100;

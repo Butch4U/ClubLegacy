@@ -16,16 +16,23 @@
   html,
   body,
   #root {
-    min-height: 100dvh;
+    height: 100%;
     width: 100%;
     margin: 0;
     padding: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow: hidden;
+    overscroll-behavior: none;
     font-family: var(--font-sans);
     background-color: #060b16;
     color: #f1f5f9;
+  }
+
+  html:fullscreen,
+  html:fullscreen body,
+  html:fullscreen #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
   }
 
   h1,
@@ -49,11 +56,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Full-App Fullscreen Stage: scrollable full-bleed canvas across desktop and mobile */
+/* Full-App Fullscreen Stage: dedicated app viewport shell with guaranteed inner scrolling everywhere */
 .landscape-stage {
   position: relative;
   width: 100%;
-  min-height: 100dvh;
+  height: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   background-color: #060b16;
@@ -64,52 +74,120 @@
   flex-direction: column;
 }
 
+.landscape-shell {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.landscape-aside {
+  height: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+
+.landscape-ad-rail {
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.landscape-col {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.landscape-scroll-area {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto !important;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+
 @media (orientation: portrait) and (max-width: 900px) {
   .landscape-stage.force-landscape {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: auto;
-    bottom: auto;
-    width: 100dvh;
-    height: 100dvw;
-    min-height: 0;
-    overflow: hidden;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 100dvh !important;
+    height: 100dvw !important;
+    max-height: 100dvw !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
     transform: rotate(90deg) translateY(-100%);
     transform-origin: top left;
   }
 
   .landscape-stage.force-landscape .landscape-shell {
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
   }
 
-  .landscape-stage.force-landscape .landscape-aside {
+  .landscape-stage.force-landscape .landscape-aside,
+  .landscape-stage.force-landscape .landscape-ad-rail {
     position: relative;
-    height: 100%;
-    max-height: 100%;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-    touch-action: pan-x pan-y;
+    height: 100% !important;
+    max-height: 100% !important;
   }
 
   .landscape-stage.force-landscape .landscape-col {
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
   }
 
-  .landscape-stage.force-landscape .landscape-scroll-area {
-    flex: 1 1 0%;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+  /* Guarantee every modal fits strictly inside the rotated landscape stage (never clipped by portrait vh!) */
+  .landscape-stage.force-landscape [role="dialog"][aria-modal="true"] {
+    padding: 8px !important;
+    overflow: hidden !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .landscape-stage.force-landscape [role="dialog"][aria-modal="true"] > div {
+    max-height: 100% !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+  }
+
+  .landscape-stage.force-landscape [role="dialog"][aria-modal="true"] .overflow-y-auto {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     touch-action: pan-x pan-y;
   }
+
+  /* Avoid expensive GPU backdrop blur repaints inside 90deg-rotated fixed layers on mobile */
+  .landscape-stage.force-landscape .backdrop-blur-sm,
+  .landscape-stage.force-landscape .backdrop-blur-md {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* Smooth touch scroll utility for dialogs and scrollable panels */
+.modal-scroll-body {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
 }
 
 /* Custom sleek Electric Blue / dark-navy scrollbar */

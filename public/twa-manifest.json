@@ -71,7 +71,7 @@
   "fullScopeUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/",
   "minSdkVersion": 24,
   "targetSdkVersion": 35,
-  "orientation": "any",
+  "orientation": "landscape",
   "fingerprints": [
     {
       "name": "google-play-app-signing",

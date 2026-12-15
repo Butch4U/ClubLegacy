@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shuffle, UserRound } from 'lucide-react';
+import { Shuffle, Sparkles, UserRound } from 'lucide-react';
 import {
   AvatarAccessory,
   AvatarExpression,
@@ -11,6 +11,7 @@ import {
   ManagerAvatarConfig,
 } from '../types/game';
 import { MANAGER_NAME_MAX_LENGTH } from '../utils/contentFilter';
+import { generateRandomFunnyManagerName } from '../utils/funnyManagerNames';
 import { ManagerAvatar } from './ManagerAvatar';
 
 interface AvatarCustomizerProps {
@@ -195,41 +196,55 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
 
       {/* Right Personalization Controls */}
       <div className="md:col-span-8 space-y-4">
-        {/* Manager Name Input (with profanity & anti-griefer validation) */}
+        {/* Manager Name Input (Visible to Other Players · with Funny Name Roller & Profanity Filter) */}
         {onManagerNameChange && (
-          <div className="rounded-xl border border-[#1B2D52] bg-[#0B1117] p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="rounded-xl border border-[#0088FF]/45 bg-[#0B1117] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="personalize-manager-name"
                 className="text-xs font-semibold text-white flex items-center gap-1.5"
               >
                 <UserRound className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                 <span>Manager Name</span>
+                <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                  Public
+                </span>
               </label>
               <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                 {(managerName ?? '').trim().length}/{MANAGER_NAME_MAX_LENGTH}
               </span>
             </div>
-            <input
-              id="personalize-manager-name"
-              type="text"
-              value={managerName ?? ''}
-              onChange={(e) => onManagerNameChange(e.target.value)}
-              maxLength={MANAGER_NAME_MAX_LENGTH}
-              placeholder="Enter your manager name (e.g. Alex Mercer)"
-              className={`w-full h-10 px-3 rounded-lg bg-[#060B16] border text-sm text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
-                managerNameError
-                  ? 'border-[#FF2800] focus:border-[#FF5733]'
-                  : 'border-[#1B2D52] focus:border-[#0088FF]'
-              }`}
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="personalize-manager-name"
+                type="text"
+                value={managerName ?? ''}
+                onChange={(e) => onManagerNameChange(e.target.value)}
+                maxLength={MANAGER_NAME_MAX_LENGTH}
+                placeholder="Enter your custom manager name (e.g. Sir Kicks-a-Lot)"
+                className={`flex-1 min-w-0 h-10 px-3 rounded-lg bg-[#060B16] border text-sm text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
+                  managerNameError
+                    ? 'border-[#FF2800] focus:border-[#FF5733]'
+                    : 'border-[#1B2D52] focus:border-[#0088FF]'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => onManagerNameChange(generateRandomFunnyManagerName(managerName))}
+                title="Roll a random funny football manager name"
+                className="h-10 px-3 rounded-lg border border-[#0088FF]/50 bg-[#0088FF]/15 hover:bg-[#0088FF]/25 text-[#38BDF8] hover:text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Funny Name</span>
+              </button>
+            </div>
             {managerNameError ? (
               <p role="alert" className="text-xs text-[#FF7A63] leading-snug">
                 {managerNameError}
               </p>
             ) : (
               <p className="text-[11px] text-slate-400 leading-snug">
-                Choose a respectful football manager name. Profanities and griefer/impersonation names are blocked.
+                Other players see this name in Online Leagues, GOAT League, Friends, and Chat. Profanities and impersonation names are blocked.
               </p>
             )}
           </div>

@@ -164,9 +164,9 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Club Legacy Store, Events, Packs & Weekly Picks"
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl border-2 border-[#0088FF]/60 bg-[#081020] shadow-2xl shadow-[#0088FF]/20 flex flex-col overflow-hidden my-auto">
+      <div className="w-full max-w-4xl max-h-full rounded-2xl border-2 border-[#0088FF]/60 bg-[#081020] shadow-2xl shadow-[#0088FF]/20 flex flex-col overflow-hidden">
         {/* Modal Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#1B2D52] bg-gradient-to-r from-[#0E1C3D] via-[#0B1325] to-[#230B14] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">

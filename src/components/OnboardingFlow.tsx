@@ -2,12 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  FolderOpen,
   Globe2,
   Plus,
   Shield,
+  Sparkles,
   Target,
-  Trash2,
   Trophy,
   User,
 } from 'lucide-react';
@@ -43,6 +42,7 @@ import {
   validateCleanText,
   validateManagerName,
 } from '../utils/contentFilter';
+import { generateRandomFunnyManagerName } from '../utils/funnyManagerNames';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { ClubCrest } from './ClubCrest';
 import { HelpTip } from './HelpTip';
@@ -126,8 +126,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  // Step 1: Manager Identity
-  const [managerName, setManagerName] = useState('');
+  // Step 1: Manager Identity (starts with a random funny football manager name)
+  const [managerName, setManagerName] = useState(() => generateRandomFunnyManagerName());
   const [nationality, setNationality] = useState('Estonia');
   const [avatarConfig, setAvatarConfig] = useState<ManagerAvatarConfig>(DEFAULT_MALE_AVATAR);
   const [specialty, setSpecialty] = useState<ManagerSpecialty>('tactician');
@@ -303,19 +303,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          {savedCareers.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => onResumeCareer(savedCareers[0].id)}
-              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              Resume Career
-            </button>
-          ) : (
-            <span className="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">
-              Season 2026/27
-            </span>
-          )}
+          <span className="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">
+            Season 2026/27
+          </span>
           {onExit && (
             <button
               type="button"
@@ -328,128 +318,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         </div>
       </header>
 
-      {/* Main Split Content (full-width fullscreen canvas) */}
-      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left Atmospheric Column (4 cols on desktop) */}
-        <aside className="lg:col-span-4 flex flex-col gap-6">
-          <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#131B24] min-h-[280px] lg:min-h-[340px] flex flex-col justify-end">
-            <img
-              src={ASSETS.stadiumHero}
-              alt="Floodlit European football stadium pitch at dusk"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0B1117] via-[#0B1117]/65 to-transparent" />
-            <div className="relative p-6 space-y-3">
-              <p className="text-xs font-mono text-emerald-400">
-                {selectedCountry.name} · {selectedCountry.leagueName}
-              </p>
-              <h1 className="font-display text-4xl font-bold tracking-tight text-white leading-[1.05]">
-                Step Into the Technical Area
-              </h1>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                Choose your nation, craft your fictional club legacy, customize your supporters and stadium, and command every live matchday.
-              </p>
-            </div>
-          </div>
-
-          {/* Live Manager Card Preview */}
-          <div className="rounded-xl border border-slate-800 bg-[#131B24] p-5 space-y-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Live Profile Preview</span>
-              <span className="font-mono text-slate-300">Step {step} of 3</span>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <ManagerAvatar config={avatarConfig} size={64} rounded="lg" className="shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="text-base font-semibold text-white truncate">
-                  {managerName.trim() || 'Your Manager Name'}
-                </div>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  {nationality} · {SPECIALTIES.find((s) => s.id === specialty)?.title}
-                </div>
-                <div className="text-xs text-emerald-400 font-medium mt-1">
-                  {SPECIALTIES.find((s) => s.id === specialty)?.perk}
-                </div>
-              </div>
-            </div>
-
-            <div className="border-t border-slate-800 pt-4 space-y-3">
-              <div className="flex items-center gap-4">
-                <ClubCrest
-                  crest={mode === 'create' ? crest : selectedPreset.crest}
-                  size={48}
-                />
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-100 truncate">
-                    {mode === 'create' ? clubName || 'Custom Club' : selectedPreset.name}
-                  </div>
-                  <div className="text-xs text-slate-400 truncate">
-                    {stadiumName || selectedPreset.stadiumName} · {selectedCountry.name}
-                  </div>
-                </div>
-              </div>
-              <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>Fans: <strong className="text-slate-200">{fanbaseName || 'Club Faithful'}</strong></span>
-                <span aria-hidden="true">·</span>
-                <span>Ambition: <strong className="text-emerald-400">{selectedAmbition.title}</strong></span>
-              </div>
-            </div>
-          </div>
-
-          {/* Saved Careers List (if any exist) */}
-          {savedCareers.length > 0 && (
-            <div className="rounded-xl border border-slate-800 bg-[#131B24] p-5 space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-                <FolderOpen className="w-4 h-4 text-emerald-400" />
-                <span>Saved Careers ({savedCareers.length})</span>
-              </div>
-              <div className="divide-y divide-slate-800/80">
-                {savedCareers.map((career) => {
-                  const club = career.clubs.find((c) => c.id === career.userClubId);
-                  return (
-                    <div key={career.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {club && <ClubCrest crest={club.crest} size={32} />}
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-white truncate">
-                            {club?.name ?? 'Club'}
-                          </div>
-                          <div className="text-xs text-slate-400 truncate">
-                            {career.manager.name} · S{career.season} R{career.currentRound}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onResumeCareer(career.id)}
-                          className="px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
-                        >
-                          Load
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCareer(career.id)}
-                          aria-label={`Delete ${club?.name ?? 'career'} save`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </aside>
-
-        {/* Right Interactive Setup Workspace (8 cols on desktop) */}
-        <section className="lg:col-span-8 rounded-xl border border-slate-800 bg-[#131B24] p-6 lg:p-8 flex flex-col justify-between">
+      {/* Full-Width Manager Customization & Single-Club Setup Workspace */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+        <section className="w-full rounded-xl border border-slate-800 bg-[#131B24] p-5 sm:p-6 lg:p-8 flex flex-col justify-between">
           <div>
-            {/* Step 1: Manager Identity */}
+            {/* Step 1: Manager Customization */}
             {step === 1 && (
               <div className="space-y-8">
                 <div className="border-b border-slate-800 pb-5">
@@ -466,17 +339,27 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   <div className="space-y-2">
                     <label htmlFor="manager-name" className="block text-sm font-medium text-slate-200">
-                      Manager Full Name
+                      Manager Name <span className="text-xs text-emerald-400 font-normal">(Visible to other players)</span>
                     </label>
-                    <input
-                      id="manager-name"
-                      type="text"
-                      value={managerName}
-                      onChange={(e) => setManagerName(e.target.value)}
-                      placeholder="e.g. Laura Kask or Julian Vance"
-                      maxLength={MANAGER_NAME_MAX_LENGTH}
-                      className="w-full h-11 px-4 rounded-lg bg-[#0B1117] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="manager-name"
+                        type="text"
+                        value={managerName}
+                        onChange={(e) => setManagerName(e.target.value)}
+                        placeholder="e.g. Sir Kicks-a-Lot"
+                        maxLength={MANAGER_NAME_MAX_LENGTH}
+                        className="flex-1 min-w-0 h-11 px-4 rounded-lg bg-[#0B1117] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setManagerName(generateRandomFunnyManagerName(managerName))}
+                        className="h-11 px-3 rounded-lg border border-[#0088FF]/50 bg-[#0088FF]/15 hover:bg-[#0088FF]/25 text-[#38BDF8] hover:text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>Funny Name</span>
+                      </button>
+                    </div>
                     {!managerNameCheck.ok ? (
                       <p className="text-xs text-[#FF7A63]">{managerNameCheck.error}</p>
                     ) : !canProceedStep1 ? (

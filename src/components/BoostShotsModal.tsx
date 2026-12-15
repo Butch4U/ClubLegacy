@@ -121,18 +121,18 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="boost-shots-title"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 overflow-hidden"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-xl border border-[#0088FF]/45 bg-[#0C1426] shadow-2xl my-auto">
+      <div className="w-full max-w-4xl max-h-full flex flex-col overflow-hidden rounded-xl border border-[#0088FF]/45 bg-[#0C1426] shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3.5">
             <BoostShotVialIcon size={42} count={3} />
             <div>
               <p className="text-xs font-mono text-emerald-400">
                 Sports Science Lab · Matchday Energy Packs
               </p>
-              <h3 id="boost-shots-title" className="font-display text-2xl font-bold text-white leading-tight">
+              <h3 id="boost-shots-title" className="font-display text-xl sm:text-2xl font-bold text-white leading-tight">
                 Boost Shots Station
               </h3>
             </div>
@@ -185,7 +185,7 @@ export const BoostShotsModal: React.FC<BoostShotsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 max-h-[75vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 overflow-y-auto modal-scroll-body">
           {tab === 'players' ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left: Squad Roster Picker (6 cols) */}

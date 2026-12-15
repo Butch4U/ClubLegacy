@@ -22,7 +22,7 @@ interface ClubGroundsMapProps {
 
 const CAMPUS_MAP_SRC = '/src/assets/images/campus_caricature_map_1796847629455.jpg';
 
-export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
+export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = React.memo(({
   club,
   selectedZone,
   onSelectZone,
@@ -104,6 +104,7 @@ export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
           <img
             src={CAMPUS_MAP_SRC}
             alt={`${club.stadiumName} football campus`}
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="w-full h-full object-cover"
@@ -199,4 +200,5 @@ export const ClubGroundsMap: React.FC<ClubGroundsMapProps> = ({
       </div>
     </div>
   );
-};
+});
+ClubGroundsMap.displayName = 'ClubGroundsMap';

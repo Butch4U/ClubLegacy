@@ -12,6 +12,7 @@ import {
   Flame,
   Gift,
   Globe,
+  GraduationCap,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -54,7 +55,9 @@ import {
   LoginProviderTag,
   makePairId,
   SyncedUserAccount,
+  updatePublicManagerName,
 } from './firebase';
+import { generateRandomFunnyManagerName } from './utils/funnyManagerNames';
 import {
   capturePendingReferralCode,
   clearPendingReferralCode,
@@ -67,7 +70,9 @@ import {
 import type { OnboardingSubmission } from './data/clubGenerator';
 import { OverviewHub } from './components/OverviewHub';
 import { SponsorVideoConfig, SponsorVideoModal } from './components/SponsorVideoModal';
+import { AdBannerSlot } from './components/AdBannerSlot';
 import { useDebouncedCareerStorage } from './hooks/useDebouncedCareerStorage';
+import { useRotatedTouchScrollAssist } from './hooks/useRotatedTouchScrollAssist';
 import { completeFinishedFacilityUpgrades } from './state/campusActions';
 import { validateManagerName } from './utils/contentFilter';
 import { musicEngine } from './utils/musicEngine';
@@ -141,6 +146,20 @@ const TransfersView = lazy(() =>
 const VideoPerksModal = lazy(() =>
   import('./components/VideoPerksModal').then((m) => ({ default: m.VideoPerksModal }))
 );
+const YouthAcademyView = lazy(() =>
+  import('./components/YouthAcademyView').then((m) => ({ default: m.YouthAcademyView }))
+);
+import {
+  buildGraduatedSeniorPlayer,
+  enrollYouthCandidate,
+  generateDailyYouthCandidates,
+  getNextDailyIntakeSlot,
+  getTraineeProgress,
+  normalizeAcademyProspect,
+  PRODIGY_TRAINING_DAYS,
+  STANDARD_TRAINING_DAYS,
+  syncYouthAcademyState,
+} from './data/youthAcademyEngine';
 import { ASSETS, formatMoney } from './data/assets';
 import {
   BOOST_SHOT_PACKS,
@@ -157,7 +176,6 @@ import {
   calculatePlayerWage,
   createInitialAchievements,
   createNewCareer,
-  generateAcademyProspects,
   generatePlayer,
   generateTransferMarket,
   getClubAverageRating,
@@ -424,15 +442,20 @@ function applyAchievementChecks(
     if (existing) {
       const currentLevel = existing.level ?? 0;
       const maxLevel = tpl.maxLevel ?? 1;
+      const upgradedLevels = (existing.maxLevel ?? 1) < maxLevel;
+      if (upgradedLevels) backfilled = true;
       const targetIdx = Math.min(currentLevel, Math.max(0, (tpl.levelTargets?.length ?? 1) - 1));
       return {
         ...tpl,
         ...existing,
+        description: tpl.description,
         maxLevel: tpl.maxLevel,
         levelTargets: tpl.levelTargets,
         levelRewardsCash: tpl.levelRewardsCash,
         levelRewardsBoosts: tpl.levelRewardsBoosts,
         seasonal: tpl.seasonal,
+        unlockedAt:
+          maxLevel > 1 && currentLevel < maxLevel ? undefined : existing.unlockedAt,
         target: tpl.levelTargets ? tpl.levelTargets[targetIdx] : tpl.target,
         rewardCash: tpl.levelRewardsCash ? tpl.levelRewardsCash[targetIdx] : tpl.rewardCash,
         rewardBoostShots: tpl.levelRewardsBoosts
@@ -480,6 +503,10 @@ function applyAchievementChecks(
     leveled_player_growth: m.seasonLevelUps ?? 0,
     leveled_transfer_master: m.seasonTransfers ?? 0,
     leveled_early_retire: m.earlyRetirements ?? 0,
+    leveled_campus_empire: campusSum,
+    leveled_goat_hunter: career.goatLeague?.userGoals ?? 0,
+    leveled_trophy_dynasty: career.trophyCabinet.length,
+    leveled_fair_play: m.fairPlayMatches,
   };
 
   let changed = backfilled;
@@ -597,6 +624,7 @@ export default function App() {
   const [logoMakerOpen, setLogoMakerOpen] = useState(false);
   const [kitDesignerOpen, setKitDesignerOpen] = useState(false);
   const [checkoutPackId, setCheckoutPackId] = useState<PlayProductSku | null>(null);
+  const [pendingAcademyCandidateId, setPendingAcademyCandidateId] = useState<string | null>(null);
   const [competitionsSubTab, setCompetitionsSubTab] = useState<CompetitionsSubTab>('table');
   const [friendlyPickerOpen, setFriendlyPickerOpen] = useState(false);
   const [blockedUids, setBlockedUids] = useState<Set<string>>(() => new Set());
@@ -631,6 +659,7 @@ export default function App() {
       'scouting',
       'transfers',
       'training',
+      'academy',
       'campus',
       'competitions',
     ];
@@ -639,6 +668,13 @@ export default function App() {
       : 'overview';
   });
   const [activeMatchFixture, setActiveMatchFixture] = useState<Fixture | null>(null);
+  const mainScrollRef = React.useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
   const [videoModalState, setVideoModalState] = useState<
     | { mode: 'stamina' }
     | { mode: 'boost' }
@@ -670,6 +706,7 @@ export default function App() {
   const [lastSessionSummary, setLastSessionSummary] = useState<TrainingSessionSummary | null>(null);
   const [toast, setToast] = useState<{ title: string; detail?: string } | null>(null);
   const [forceLandscape, setForceLandscape] = useState(true);
+  useRotatedTouchScrollAssist(forceLandscape);
   const [onlineDivisionMeta, setOnlineDivisionMeta] = useState<OnlineDivisionMeta | null>(null);
   const [onlineEntries, setOnlineEntries] = useState<OnlineDivisionEntry[]>([]);
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
@@ -825,30 +862,36 @@ export default function App() {
       setStorageHydrated(true);
       return;
     }
+    const failsafeTimer = window.setTimeout(() => {
+      if (active) setStorageHydrated(true);
+    }, 3_500);
     void decryptLocalData(raw, 'career')
       .then((plaintext) => {
         if (!active) return;
         if (plaintext) {
           try {
-            const hydrated = hydrateParsedCareers(JSON.parse(plaintext));
+            const hydrated = hydrateParsedCareers(JSON.parse(plaintext)).slice(0, 1);
             setSavedCareers(hydrated);
-            setActiveCareerId((prev) => prev ?? hydrated[0]?.id ?? null);
+            setActiveCareerId(hydrated[0]?.id ?? null);
           } catch {
             // Corrupt save ignored cleanly
           }
         }
+        window.clearTimeout(failsafeTimer);
         setStorageHydrated(true);
       })
       .catch(() => {
+        window.clearTimeout(failsafeTimer);
         if (active) setStorageHydrated(true);
       });
     return () => {
       active = false;
+      window.clearTimeout(failsafeTimer);
     };
   }, [storageHydrated]);
 
   // Debounced AES-256-GCM encrypted localStorage persistence with unload/visibility flush
-  useDebouncedCareerStorage(STORAGE_KEY, savedCareers, 800, storageHydrated);
+  useDebouncedCareerStorage(STORAGE_KEY, savedCareers, 1200, storageHydrated);
 
   // Football Background Music Engine lifecycle (auto-unlock on first gesture, pause on hidden tab)
   useEffect(() => {
@@ -953,7 +996,7 @@ export default function App() {
 
   const syncKey =
     firebaseUser && career && activeUserClubForSync
-      ? `${firebaseUser.uid}|${career.id}|${career.regionId ?? 'eu_east'}|${career.countryId ?? 'england'}|${career.purchasedStoreCount ?? 0}|${activeUserClubForSync.name}|${activeUserClubForSync.played}|${activeUserClubForSync.points}|${activeUserClubForSync.goalsFor}|${clPlayedCount}|${cupPlayedCount}|${getClubAverageRating(activeUserClubForSync)}`
+      ? `${firebaseUser.uid}|${career.id}|${career.manager.name}|${career.regionId ?? 'eu_east'}|${career.countryId ?? 'england'}|${career.purchasedStoreCount ?? 0}|${activeUserClubForSync.name}|${activeUserClubForSync.played}|${activeUserClubForSync.points}|${activeUserClubForSync.goalsFor}|${clPlayedCount}|${cupPlayedCount}|${getClubAverageRating(activeUserClubForSync)}`
       : null;
 
   useEffect(() => {
@@ -1071,20 +1114,85 @@ export default function App() {
     [activeCareerId, showToast]
   );
 
-  // Live Transfer Auction real-time countdown & rival counter-bids
+  // Sync Youth Academy daily 3-option intake & mid-training PRODIGY breakthroughs (Day 8 early graduation)
+  const youthTodayKey = getTodayDateKey();
+  useEffect(() => {
+    if (!career || !userClub) return;
+    const sync = syncYouthAcademyState(career, userClub, Date.now());
+    if (!sync.changed) return;
+
+    updateCareer((c) => {
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      if (!club) return c;
+      const latest = syncYouthAcademyState(c, club, Date.now());
+      if (!latest.changed) return c;
+
+      const prodigyMsgs = latest.newProdigies.map((pr) => ({
+        id: uid('msg'),
+        dateLabel: `Season ${c.season} · Round ${c.currentRound}`,
+        sender: 'Head of Youth Development',
+        senderRole: 'Youth Academy',
+        subject: `PRODIGY Breakthrough: ${pr.name} (${pr.position})`,
+        body: `${pr.name} (Age ${pr.age}, ${pr.position}) just turned into a red PRODIGY during Youth Academy training! Their potential jumped to ${pr.potential} and you can hire or sell them early on Day 8.`,
+        read: false,
+        category: 'academy' as const,
+      }));
+
+      if (latest.newProdigies.length > 0) {
+        soundEngine.playAchievement();
+        showToast(
+          `PRODIGY Breakthrough: ${latest.newProdigies.map((p) => p.name).join(', ')}`,
+          'Unlocked early Day 8 graduation to Hire or Sell!'
+        );
+      }
+
+      return {
+        ...c,
+        dailyYouthIntake: latest.dailyYouthIntake,
+        academy: latest.academy,
+        inbox: prodigyMsgs.length > 0 ? [...prodigyMsgs, ...c.inbox] : c.inbox,
+      };
+    });
+  }, [career?.id, career?.dailyYouthIntake?.dateKey, youthTodayKey, activeTab]);
+
+  // Live Transfer Auction real-time countdown & background tick (zero idle re-renders or redundant saves!)
+  const liveClockFastMode =
+    !privacyModalOpen &&
+    !supportOpen &&
+    !friendsOpen &&
+    (activeTab === 'transfers' ||
+      activeTab === 'training' ||
+      activeTab === 'campus' ||
+      liveOpsModal.open);
+
   useEffect(() => {
     if (!activeCareerId || activeMatchFixture) return;
 
-    const timer = window.setInterval(() => {
-      const tickNow = Date.now();
-      setNowMs(tickNow);
+    let tickCounter = 0;
 
-      setSavedCareers((prevList) =>
-        prevList.map((rawCareer) => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      tickCounter += 1;
+      const tickNow = Date.now();
+
+      // Only trigger 1-second UI clock re-renders when a live countdown is visible; otherwise tick every 10s
+      if (liveClockFastMode || tickCounter % 10 === 0) {
+        setNowMs(tickNow);
+      }
+
+      // Check settlements & passive regen without allocating a new array when nothing changed
+      setSavedCareers((prevList) => {
+        let anyCareerChanged = false;
+        const nextList = prevList.map((rawCareer) => {
           if (rawCareer.id !== activeCareerId) return rawCareer;
-          const { career: c } = applyPassiveStaminaRegen(rawCareer, tickNow);
+          const regenResult = applyPassiveStaminaRegen(rawCareer, tickNow);
+          const c = regenResult.career;
+          const regenChanged = c !== rawCareer;
           const userClub = c.clubs.find((cl) => cl.id === c.userClubId);
-          if (!userClub) return c;
+          if (!userClub) {
+            if (regenChanged) anyCareerChanged = true;
+            return c;
+          }
 
           let updatedClubs = c.clubs;
           let updatedManager = c.manager;
@@ -1318,9 +1426,11 @@ export default function App() {
           }
 
           if (!facilityChanged && !marketChanged) {
+            if (regenChanged) anyCareerChanged = true;
             return c;
           }
 
+          anyCareerChanged = true;
           return applyAchievementChecks(
             {
               ...c,
@@ -1332,12 +1442,15 @@ export default function App() {
             },
             (achTitle) => showToast(`Achievement Unlocked: ${achTitle}`)
           );
-        })
-      );
+        });
+
+        // Return exact previous reference when nothing mutated -> zero React re-render & zero AES-GCM write!
+        return anyCareerChanged ? nextList : prevList;
+      });
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [activeCareerId, activeMatchFixture, showToast]);
+  }, [activeCareerId, activeMatchFixture, liveClockFastMode, showToast]);
 
   // Handlers
   const handleCreateCareer = (submission: OnboardingSubmission) => {
@@ -1372,7 +1485,8 @@ export default function App() {
       weeklyShortlistWeekKey: getCurrentIsoWeekKey(),
       weeklyShortlist: club ? generateWeeklyRecommendations(club, rivalNames) : [],
     };
-    setSavedCareers((prev) => [enriched, ...prev]);
+    // Each user has strictly 1 club — replace any previous slot and load straight into the game
+    setSavedCareers([enriched]);
     setActiveCareerId(enriched.id);
     setShowCreateClubScreen(false);
     setActiveTab('overview');
@@ -1396,9 +1510,9 @@ export default function App() {
     }
   };
 
-  // Direct Login -> Dashboard Hub (no intermediate Resume page!)
+  // Direct Login -> Dashboard Hub (wait for encrypted local storage hydration so existing saves are never overwritten!)
   useEffect(() => {
-    if (!authReady || (!firebaseUser && !guestMode) || showCreateClubScreen) return;
+    if (!storageHydrated || !authReady || (!firebaseUser && !guestMode) || showCreateClubScreen) return;
     if (activeCareerId && savedCareers.some((c) => c.id === activeCareerId)) return;
 
     if (savedCareers.length > 0) {
@@ -1406,11 +1520,8 @@ export default function App() {
       return;
     }
 
-    const rawName =
-      firebaseUser?.displayName?.trim() ||
-      firebaseUser?.email?.split('@')[0]?.trim() ||
-      (guestMode ? 'Guest Manager' : 'Coach Alex');
-    const cleanName = rawName.slice(0, 24);
+    // First sign-in: assign a random funny football manager name (publicly visible & changeable anytime)
+    const cleanName = generateRandomFunnyManagerName().slice(0, 24);
     const starter = createNewCareer({
       managerName: cleanName,
       managerNationality: 'Estonia',
@@ -1455,7 +1566,11 @@ export default function App() {
     setSavedCareers([enriched]);
     setActiveCareerId(enriched.id);
     setActiveTab('overview');
-  }, [authReady, firebaseUser, guestMode, activeCareerId, savedCareers, showCreateClubScreen, matchNotificationsEnabled]);
+    showToast(
+      `Welcome, ${cleanName}!`,
+      'Your random starter manager name is live for others to see — change it anytime in Customize Manager.'
+    );
+  }, [storageHydrated, authReady, firebaseUser, guestMode, activeCareerId, savedCareers, showCreateClubScreen, matchNotificationsEnabled, showToast]);
 
   const userClub: Club | null = useMemo(
     () => (career ? career.clubs.find((c) => c.id === career.userClubId) ?? null : null),
@@ -1551,11 +1666,15 @@ export default function App() {
   ]);
 
   // Match kickoff notifications poller (fires 15 min before kickoff & at kickoff when enabled on Hub)
+  const careerForNotifRef = React.useRef(career);
+  careerForNotifRef.current = career;
   useEffect(() => {
-    if (!matchNotificationsEnabled || !career) return;
+    if (!matchNotificationsEnabled || !career?.id) return;
     const checkUpcoming = () => {
+      const currentCareer = careerForNotifRef.current;
+      if (!currentCareer || document.visibilityState === 'hidden') return;
       const now = Date.now();
-      const upcoming = getNextUpcomingOfficialFixtures(career).slice(0, 4);
+      const upcoming = getNextUpcomingOfficialFixtures(currentCareer).slice(0, 4);
       for (const fx of upcoming) {
         if (!fx.scheduledKickoffMs) continue;
         const diffMs = fx.scheduledKickoffMs - now;
@@ -1564,7 +1683,7 @@ export default function App() {
             ? 'Champions League'
             : fx.competition === 'Cup'
             ? 'National Cup'
-            : career.leagueName ?? 'Local League';
+            : currentCareer.leagueName ?? 'Local League';
         if (diffMs > 0 && diffMs <= 15 * 60 * 1000) {
           void dispatchMatchNotification({
             dedupeKey: `pre_${fx.id}`,
@@ -1585,7 +1704,7 @@ export default function App() {
     checkUpcoming();
     const timer = window.setInterval(checkUpcoming, 30_000);
     return () => window.clearInterval(timer);
-  }, [matchNotificationsEnabled, career, showToast]);
+  }, [matchNotificationsEnabled, career?.id, showToast]);
 
   const handleToggleMatchNotifications = async () => {
     if (matchNotificationsEnabled) {
@@ -1728,7 +1847,7 @@ export default function App() {
     setVideoModalState(null);
   }, []);
 
-  // Sync Firebase user profile & public manager card whenever auth/club/language updates
+  // Sync Firebase user profile & public manager name whenever auth/club/manager/language updates
   useEffect(() => {
     if (!firebaseUser) return;
     let active = true;
@@ -1738,7 +1857,8 @@ export default function App() {
       loginProviderTag,
       langCode,
       userClub?.name ?? 'Free Agent',
-      avgOvr
+      avgOvr,
+      career?.manager?.name
     )
       .then((acc) => {
         if (active) setSyncedAccount(acc);
@@ -1747,13 +1867,18 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [firebaseUser, firebaseUser?.displayName, loginProviderTag, langCode, userClub?.name]);
+  }, [firebaseUser, firebaseUser?.displayName, loginProviderTag, langCode, userClub?.name, career?.manager?.name]);
 
-  // Auto-backfill any newly added achievements onto existing saved careers
+  // Auto-backfill any newly added achievements or upgraded achievement levels onto existing saved careers
   useEffect(() => {
     if (!career) return;
-    const expectedCount = createInitialAchievements().length;
-    if (career.achievements.length >= expectedCount) return;
+    const catalog = createInitialAchievements();
+    const needsCountUpgrade = career.achievements.length < catalog.length;
+    const needsLevelUpgrade = catalog.some((tpl) => {
+      const existing = career.achievements.find((a) => a.id === tpl.id);
+      return !existing || (existing.maxLevel ?? 1) < (tpl.maxLevel ?? 1);
+    });
+    if (!needsCountUpgrade && !needsLevelUpgrade) return;
     updateCareer((c) => applyAchievementChecks(c));
   }, [career?.id, career?.achievements.length, updateCareer]);
 
@@ -2305,10 +2430,18 @@ export default function App() {
     if (action === 'max_academy') {
       updateCareer((c) => ({
         ...c,
-        academy: c.academy.map((pr) => ({ ...pr, progress: 100 })),
+        academy: c.academy.map((raw) => {
+          const norm = normalizeAcademyProspect(raw);
+          const req = norm.isProdigy ? PRODIGY_TRAINING_DAYS : (norm.trainingDaysRequired ?? STANDARD_TRAINING_DAYS);
+          return {
+            ...norm,
+            bonusTrainingDays: Math.max(norm.bonusTrainingDays ?? 0, req),
+            progress: 100,
+          };
+        }),
       }));
       soundEngine.playAchievement();
-      showToast('Admin: Youth Academy 100%', 'All prospects are ready to promote.');
+      showToast('Admin: Youth Academy Ready', 'All academy trainees are ready to Hire or Sell.');
       return;
     }
 
@@ -2490,9 +2623,21 @@ export default function App() {
         avatarConfig: draftAvatar,
       },
     }));
+    if (syncedAccount && !guestMode) {
+      setSyncedAccount((prev) => (prev ? { ...prev, displayName: cleanName } : prev));
+      void updatePublicManagerName(
+        syncedAccount,
+        cleanName,
+        userClub?.name ?? 'Free Agent',
+        langCode
+      );
+    }
     setDraftAvatar(null);
     soundEngine.playTick();
-    showToast('Manager Profile Updated', `${cleanName} and your touchline look are now live across the club.`);
+    showToast(
+      'Manager Profile Updated',
+      `${cleanName} is now live for other players across Online Leagues, Friends, and Chat.`
+    );
   };
 
   const handleExitLiveMatch = () => {
@@ -3535,12 +3680,9 @@ export default function App() {
         };
       });
 
-      // 4. Advance Youth Academy prospects
-      const academyStep = 10 + club.facilities.academyLevel * 5 + (c.manager.specialty === 'youth_guru' ? 7 : 0);
-      const updatedAcademy = c.academy.map((pr) => ({
-        ...pr,
-        progress: Math.min(100, pr.progress + academyStep),
-      }));
+      // 4. Sync Youth Academy daily intake & 10-day / 8-day PRODIGY training state
+      const academySync = syncYouthAcademyState(c, club, Date.now());
+      const updatedAcademy = academySync.academy;
 
       // 5. Preserve live 4-minute user-only auction cycle (only seed if empty)
       const totalRounds = c.totalRounds ?? 18;
@@ -4615,6 +4757,7 @@ export default function App() {
     updateCareer((c) => {
       const isScoutPack = pack.category === 'scout' && Boolean(pack.scoutTierGranted);
       const isKitAddon = pack.category === 'kit' && Boolean(pack.kitAddonId);
+      const isAcademyPack = pack.category === 'academy';
       const nextKitAddons =
         isKitAddon && pack.kitAddonId
           ? Array.from(new Set([...(c.unlockedKitAddons ?? []), pack.kitAddonId]))
@@ -4626,6 +4769,75 @@ export default function App() {
           : checkout.provider === 'google_play_twa'
           ? 'Google Play'
           : 'Sandbox';
+
+      if (isAcademyPack) {
+        const club = c.clubs.find((cl) => cl.id === c.userClubId);
+        if (!club) return c;
+        const sync = syncYouthAcademyState(c, club, Date.now());
+        const targetCandidate =
+          sync.dailyYouthIntake.candidates.find(
+            (cand) => cand.id === pendingAcademyCandidateId && !cand.signed
+          ) ?? sync.dailyYouthIntake.candidates.find((cand) => !cand.signed);
+
+        setPendingAcademyCandidateId(null);
+
+        if (!targetCandidate) {
+          showToast('Youth Academy Signing Confirmed', 'All 3 daily prospects are already signed.');
+          return {
+            ...c,
+            dailyYouthIntake: sync.dailyYouthIntake,
+            academy: sync.academy,
+          };
+        }
+
+        const { trainee, immediateProdigy } = enrollYouthCandidate(
+          targetCandidate,
+          club.facilities.academyLevel,
+          Date.now()
+        );
+
+        const nextIntake = {
+          ...sync.dailyYouthIntake,
+          signedCount: Math.min(3, sync.dailyYouthIntake.signedCount + 1),
+          candidates: sync.dailyYouthIntake.candidates.map((cand) =>
+            cand.id === targetCandidate.id ? { ...cand, signed: true } : cand
+          ),
+        };
+
+        const nextInbox = immediateProdigy
+          ? [
+              {
+                id: uid('msg'),
+                dateLabel: `Season ${c.season} · Round ${c.currentRound}`,
+                sender: 'Head of Youth Development',
+                senderRole: 'Youth Academy',
+                subject: `PRODIGY Breakthrough: ${trainee.name} (${trainee.position})`,
+                body: `${trainee.name} (Age ${trainee.age}, ${trainee.position}) stood out immediately as a red PRODIGY! Their potential jumped to ${trainee.potential} and you can hire or sell them early on Day 8.`,
+                read: false,
+                category: 'academy' as const,
+              },
+              ...c.inbox,
+            ]
+          : c.inbox;
+
+        soundEngine.playAchievement();
+        showToast(
+          immediateProdigy
+            ? `PRODIGY Signed (${providerLabel}): ${trainee.name}`
+            : `Youth Signed (${providerLabel}): ${trainee.name}`,
+          immediateProdigy
+            ? `Age ${trainee.age} ${trainee.position} broke through as a PRODIGY — Hire or Sell on Day 8!`
+            : `Age ${trainee.age} ${trainee.position} joined Academy training (10 days).`
+        );
+
+        return {
+          ...c,
+          purchasedStoreCount: (c.purchasedStoreCount ?? 0) + 1,
+          dailyYouthIntake: nextIntake,
+          academy: [trainee, ...sync.academy],
+          inbox: nextInbox,
+        };
+      }
 
       const withCash: CareerState = {
         ...c,
@@ -5048,16 +5260,31 @@ export default function App() {
       if (modalSnapshot.mode === 'academy') {
         const usedToday = c.videoAcademyDate === localDayKey ? c.videoAcademyToday ?? 0 : 0;
         if (usedToday >= MAX_VIDEO_ACADEMY_PER_DAY) return c;
+        const club = c.clubs.find((cl) => cl.id === c.userClubId);
+        const fastTracked = c.academy.map((raw) => {
+          const norm = normalizeAcademyProspect(raw);
+          return {
+            ...norm,
+            bonusTrainingDays: (norm.bonusTrainingDays ?? 0) + 2,
+          };
+        });
+        const synced = club
+          ? syncYouthAcademyState({ ...c, academy: fastTracked }, club, Date.now())
+          : null;
         soundEngine.playAchievement();
-        showToast('Youth Academy Fast-Tracked (+35%)', 'All academy prospects jumped ahead toward graduation!');
+        if (synced && synced.newProdigies.length > 0) {
+          showToast(
+            `PRODIGY Breakthrough: ${synced.newProdigies.map((p) => p.name).join(', ')}`,
+            'Fast-tracked +2 training days & unlocked Day 8 PRODIGY graduation!'
+          );
+        } else {
+          showToast('Youth Academy Fast-Tracked (+2 Days)', 'All academy trainees advanced +2 training days!');
+        }
         return stampVideo({
           ...c,
           videoAcademyDate: localDayKey,
           videoAcademyToday: usedToday + 1,
-          academy: c.academy.map((pr) => ({
-            ...pr,
-            progress: Math.min(100, pr.progress + 35),
-          })),
+          academy: synced ? synced.academy : fastTracked,
         });
       }
 
@@ -5171,38 +5398,97 @@ export default function App() {
     setVideoModalState(null);
   };
 
+  const handleSignDailyYouthCandidate = (candidateId: string) => {
+    if (!career || !userClub) return;
+    const sync = syncYouthAcademyState(career, userClub, Date.now());
+    const candidate = sync.dailyYouthIntake.candidates.find((c) => c.id === candidateId);
+    if (!candidate) return;
+    if (candidate.signed) {
+      showToast('Already Signed', `${candidate.name} is already training in your Youth Academy.`);
+      return;
+    }
+
+    const nextSlot = getNextDailyIntakeSlot(sync.dailyYouthIntake.signedCount);
+    if (nextSlot.isMaxed) {
+      showToast('Daily Limit Reached', 'You have already signed all 3 Youth Academy options today.');
+      return;
+    }
+
+    if (!nextSlot.isFree && nextSlot.sku) {
+      setPendingAcademyCandidateId(candidate.id);
+      setCheckoutPackId(nextSlot.sku);
+      return;
+    }
+
+    // 1st daily signing is FREE!
+    updateCareer((c) => {
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      if (!club) return c;
+      const latest = syncYouthAcademyState(c, club, Date.now());
+      const target = latest.dailyYouthIntake.candidates.find((cand) => cand.id === candidateId);
+      if (!target || target.signed || latest.dailyYouthIntake.signedCount >= 1) return c;
+
+      const { trainee, immediateProdigy } = enrollYouthCandidate(
+        target,
+        club.facilities.academyLevel,
+        Date.now()
+      );
+
+      const nextIntake = {
+        ...latest.dailyYouthIntake,
+        signedCount: latest.dailyYouthIntake.signedCount + 1,
+        candidates: latest.dailyYouthIntake.candidates.map((cand) =>
+          cand.id === target.id ? { ...cand, signed: true } : cand
+        ),
+      };
+
+      const nextInbox = immediateProdigy
+        ? [
+            {
+              id: uid('msg'),
+              dateLabel: `Season ${c.season} · Round ${c.currentRound}`,
+              sender: 'Head of Youth Development',
+              senderRole: 'Youth Academy',
+              subject: `PRODIGY Breakthrough: ${trainee.name} (${trainee.position})`,
+              body: `${trainee.name} (Age ${trainee.age}, ${trainee.position}) broke through as a red PRODIGY upon joining! Their potential jumped to ${trainee.potential} and you can hire or sell them early on Day 8.`,
+              read: false,
+              category: 'academy' as const,
+            },
+            ...c.inbox,
+          ]
+        : c.inbox;
+
+      soundEngine.playAchievement();
+      showToast(
+        immediateProdigy ? `PRODIGY Signed Free: ${trainee.name}` : `Youth Signed Free: ${trainee.name}`,
+        immediateProdigy
+          ? `Age ${trainee.age} ${trainee.position} turned PRODIGY — ready to Hire or Sell on Day 8!`
+          : `Age ${trainee.age} ${trainee.position} started 10-day Youth Academy training.`
+      );
+
+      return {
+        ...c,
+        dailyYouthIntake: nextIntake,
+        academy: [trainee, ...latest.academy],
+        inbox: nextInbox,
+      };
+    });
+  };
+
   const handlePromoteProspect = (prospectId: string) => {
     updateCareer((c) => {
       const club = c.clubs.find((cl) => cl.id === c.userClubId);
       const prospect = c.academy.find((a) => a.id === prospectId);
-      if (!club || !prospect || prospect.progress < 100) return c;
+      if (!club || !prospect) return c;
+      const progress = getTraineeProgress(prospect, Date.now());
+      if (!progress.isReady) return c;
 
-      const promoted: Player = {
-        id: uid('pl'),
-        name: prospect.name,
-        nationality: prospect.nationality,
-        position: prospect.position,
-        age: prospect.age,
-        rating: prospect.rating,
-        potential: prospect.potential,
-        xp: 25,
-        stamina: 98,
-        morale: 92,
-        form: 7.2,
-        value: calculatePlayerValue(prospect.rating, prospect.age, prospect.potential),
-        wage: calculatePlayerWage(prospect.rating),
-        goals: 0,
-        assists: 0,
-        appearances: 0,
-        yellowCards: 0,
-        isWonderkid: true,
-        injuredMatches: 0,
-        sharpness: 2.5,
-      };
-
-      const replacement = generateAcademyProspects(club.facilities.academyLevel)[0];
+      const promoted = buildGraduatedSeniorPlayer(prospect, Date.now());
       soundEngine.playAchievement();
-      showToast(`Academy Graduate: ${promoted.name}`, `Promoted to senior squad (POT ${promoted.potential}).`);
+      showToast(
+        `Hired to First Team: ${promoted.name}`,
+        `${promoted.position} · Age ${promoted.age} · OVR ${promoted.rating} / POT ${promoted.potential}`
+      );
 
       return {
         ...c,
@@ -5216,7 +5502,47 @@ export default function App() {
               }
             : cl
         ),
-        academy: c.academy.map((a) => (a.id === prospectId ? { ...replacement, progress: 15 } : a)),
+        academy: c.academy.filter((a) => a.id !== prospectId),
+      };
+    });
+  };
+
+  const handleSellAcademyProspect = (prospectId: string) => {
+    updateCareer((c) => {
+      const club = c.clubs.find((cl) => cl.id === c.userClubId);
+      const prospect = c.academy.find((a) => a.id === prospectId);
+      if (!club || !prospect) return c;
+      const progress = getTraineeProgress(prospect, Date.now());
+      if (!progress.isReady) return c;
+
+      const saleFee = progress.sellValue;
+      soundEngine.playAchievement();
+      showToast(
+        `Academy Graduate Sold: ${prospect.name}`,
+        `+${formatMoney(saleFee)} added to club treasury${progress.isProdigy ? ' (PRODIGY bonus)' : ''}.`
+      );
+
+      return {
+        ...c,
+        manager: {
+          ...c.manager,
+          playersTraded: c.manager.playersTraded + 1,
+          seasonTransfers: (c.manager.seasonTransfers ?? 0) + 1,
+        },
+        clubs: c.clubs.map((cl) =>
+          cl.id === club.id ? { ...cl, budget: cl.budget + saleFee } : cl
+        ),
+        financialHistory: [
+          {
+            id: uid('fin'),
+            round: c.currentRound,
+            label: `Youth Academy Sale: ${prospect.name} (${prospect.position}, Age ${prospect.age})`,
+            amount: saleFee,
+            category: 'Transfers',
+          },
+          ...c.financialHistory,
+        ],
+        academy: c.academy.filter((a) => a.id !== prospectId),
       };
     });
   };
@@ -5753,7 +6079,7 @@ export default function App() {
   if (!firebaseUser && !guestMode) {
     return (
       <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
-        <div className="landscape-scroll-area flex-1 min-h-0">
+        <div className="landscape-scroll-area flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           <AuthScreen
             onProviderSelected={setLoginProviderTag}
             onGuestMode={() => setGuestMode(true)}
@@ -5857,7 +6183,7 @@ export default function App() {
             </button>
           </div>
         </div>
-        <div className="landscape-scroll-area flex-1 min-h-0">
+        <div className="landscape-scroll-area flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           <Suspense
             fallback={
               <div className="h-full flex items-center justify-center text-xs font-mono text-[#38BDF8] animate-pulse">
@@ -5937,6 +6263,7 @@ export default function App() {
     { id: 'scouting', label: t.navScout, shortLabel: 'Scout', icon: Eye },
     { id: 'transfers', label: t.navMarket, shortLabel: 'Market', icon: ArrowLeftRight },
     { id: 'training', label: t.navTrain, shortLabel: 'Train', icon: Dumbbell },
+    { id: 'academy', label: 'Youth Academy', shortLabel: 'Academy', icon: GraduationCap },
     { id: 'campus', label: t.navClub, shortLabel: 'Club', icon: Building2 },
     { id: 'competitions', label: t.navLeague, shortLabel: 'League', icon: Trophy },
   ];
@@ -5970,9 +6297,9 @@ export default function App() {
 
   return (
     <div className={`landscape-stage ${forceLandscape ? 'force-landscape' : ''}`}>
-      <div className="landscape-shell flex-1 min-h-0 flex items-stretch">
+      <div className="landscape-shell flex-1 min-h-0 flex items-stretch overflow-hidden">
         {/* Always-Visible Landscape Navigation Rail (Electric Blue & Ferrari Red Theme) */}
-        <aside className="landscape-aside w-[68px] sm:w-[76px] xl:w-[208px] border-r border-[#1B2D52] bg-[#081020] flex flex-col justify-between shrink-0 sticky top-0 self-start h-[100dvh] overflow-y-auto">
+        <aside className="landscape-aside w-[68px] sm:w-[76px] xl:w-[208px] border-r border-[#1B2D52] bg-[#081020] flex flex-col justify-between shrink-0 h-full overflow-y-auto">
           <div>
             {/* Club Legacy Game Logo (Top-Left Brand Corner) */}
             <button
@@ -6043,31 +6370,16 @@ export default function App() {
               </div>
             </button>
 
-            <div className="flex flex-col xl:grid xl:grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={Boolean(activeMatchFixture)}
-                onClick={openManagerPersonalization}
-                title="Personalize Manager Name & Portrait"
-                className="hidden xl:flex py-1.5 px-2 rounded-md border border-[#1B2D52] text-[11px] font-medium text-slate-300 hover:text-[#38BDF8] hover:border-[#0088FF]/60 hover:bg-[#101C36] disabled:opacity-40 transition-colors items-center justify-center gap-1 whitespace-nowrap"
-              >
-                <Palette className="w-3 h-3" />
-                Manager
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(activeMatchFixture)}
-                onClick={() => {
-                  setShowCreateClubScreen(true);
-                  setActiveCareerId(null);
-                }}
-                title="Create or Switch Club"
-                className="py-1.5 px-2 rounded-md border border-[#1B2D52] text-[11px] font-medium text-slate-400 hover:text-white hover:bg-[#101C36] disabled:opacity-40 transition-colors flex items-center justify-center gap-1 whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">New Club</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={Boolean(activeMatchFixture)}
+              onClick={openManagerPersonalization}
+              title="Manager Customization (Name & Portrait)"
+              className="w-full py-1.5 px-2 rounded-md border border-[#0088FF]/45 bg-[#0088FF]/10 text-[11px] font-semibold text-[#38BDF8] hover:text-white hover:border-[#0088FF] hover:bg-[#0088FF]/20 disabled:opacity-40 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Customize Manager</span>
+            </button>
             <button
               type="button"
               disabled={Boolean(activeMatchFixture)}
@@ -6102,9 +6414,9 @@ export default function App() {
         </aside>
 
         {/* Main Scrollable Landscape Content Column */}
-        <div className="landscape-col flex-1 min-w-0 min-h-[100dvh] flex flex-col bg-[#060B16]">
+        <div className="landscape-col flex-1 min-w-0 h-full min-h-0 overflow-hidden flex flex-col bg-[#060B16]">
           {/* Non-Overlapping Responsive Top Resource Bar (flex-wrap prevents button/text collision at every width) */}
-          <header className="sticky top-0 min-h-12 py-1.5 border-b border-[#1B2D52] bg-[#081020]/95 backdrop-blur px-3 sm:px-5 flex flex-wrap items-center justify-between gap-2 shrink-0 z-30">
+          <header className="min-h-12 py-1.5 border-b border-[#1B2D52] bg-[#081020]/95 backdrop-blur px-3 sm:px-5 flex flex-wrap items-center justify-between gap-2 shrink-0 z-30">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="font-display text-base sm:text-xl font-bold tracking-wide bg-gradient-to-r from-[#38BDF8] via-white to-[#FF5733] bg-clip-text text-transparent whitespace-nowrap shrink-0">
                 CLUB LEGACY
@@ -6280,14 +6592,14 @@ export default function App() {
                 </button>
               )}
 
-              {/* Compact 30-Language Picker */}
-              <label className="hidden md:flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] text-[11px] text-slate-300 shrink-0">
+              {/* Compact 87-Language Picker (always visible on every screen size) */}
+              <label className="flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#1B2D52] bg-[#0D1629] text-[11px] text-slate-300 shrink-0">
                 <Globe className="w-3 h-3 text-[#38BDF8] shrink-0" />
                 <select
                   aria-label="Language"
                   value={langCode}
                   onChange={(e) => setLanguage(e.target.value)}
-                  className="bg-transparent text-[11px] text-slate-200 focus:outline-none max-w-[74px]"
+                  className="bg-transparent text-[11px] text-slate-200 focus:outline-none max-w-[64px] sm:max-w-[78px]"
                 >
                   {allLanguages.map((l) => (
                     <option key={l.code} value={l.code} className="bg-[#0D1629] text-slate-100">
@@ -6351,7 +6663,7 @@ export default function App() {
           <PWAStatusBanner />
 
           {/* Active Fullscreen Scrollable Workspace */}
-          <main className="landscape-scroll-area flex-1 min-h-0 overflow-visible">
+          <main ref={mainScrollRef} className="landscape-scroll-area flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             <div className="w-full px-3 sm:px-5 py-3.5 sm:py-4 pb-16 space-y-3">
               {/* Dedicated Non-Overlapping Page Bar with Exit Button on EVERY Page */}
               {!activeMatchFixture && (
@@ -6518,7 +6830,40 @@ export default function App() {
                     maxVideoRecoveries={MAX_VIDEO_RECOVERIES_PER_DAY}
                     onRunTrainingSession={handleRunTrainingSession}
                     onPromoteProspect={handlePromoteProspect}
+                    onOpenYouthAcademy={() => setActiveTab('academy')}
                     onOpenSponsorVideo={() => openSponsorVideo({ mode: 'stamina' })}
+                  />
+                ) : activeTab === 'academy' ? (
+                  <YouthAcademyView
+                    club={userClub}
+                    academy={career.academy}
+                    dailyIntake={
+                      career.dailyYouthIntake &&
+                      career.dailyYouthIntake.dateKey === getTodayDateKey() &&
+                      career.dailyYouthIntake.candidates.length === 3
+                        ? career.dailyYouthIntake
+                        : {
+                            dateKey: getTodayDateKey(),
+                            candidates: generateDailyYouthCandidates(
+                              getTodayDateKey(),
+                              userClub.facilities.academyLevel,
+                              getClubAverageRating(userClub)
+                            ),
+                            signedCount: 0,
+                          }
+                    }
+                    nowMs={nowMs}
+                    videoFastTrackRemaining={Math.min(
+                      getDailyVideosRemaining(career, nowMs),
+                      MAX_VIDEO_ACADEMY_PER_DAY -
+                        (career.videoAcademyDate === getTodayDateKey()
+                          ? career.videoAcademyToday ?? 0
+                          : 0)
+                    )}
+                    onSignDailyCandidate={handleSignDailyYouthCandidate}
+                    onHireProspect={handlePromoteProspect}
+                    onSellProspect={handleSellAcademyProspect}
+                    onOpenFastTrackVideo={() => openSponsorVideo({ mode: 'academy' })}
                   />
                 ) : activeTab === 'campus' ? (
                   <CampusFinancesView
@@ -6582,6 +6927,9 @@ export default function App() {
             </div>
           </main>
         </div>
+
+        {/* Website-only compact right-side Google AdSense rail (automatically hidden in Android / installed app) */}
+        <AdBannerSlot placementId="club-legacy-web-right-rail" variant="right-rail" webOnly />
       </div>
 
       {/* Conditionally Mounted Lazy Modals (zero overhead when closed) */}
@@ -6942,13 +7290,16 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="avatar-modal-title"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDraftAvatar(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 overflow-hidden"
         >
-          <div className="w-full max-w-3xl rounded-xl border border-[#0088FF]/50 bg-[#0D1629] overflow-hidden shadow-2xl my-auto">
-            <div className="px-5 py-3.5 border-b border-[#1B2D52] flex items-center justify-between gap-4">
+          <div className="w-full max-w-3xl max-h-full flex flex-col rounded-xl border border-[#0088FF]/50 bg-[#0D1629] overflow-hidden shadow-2xl">
+            <div className="px-4 sm:px-5 py-3 border-b border-[#1B2D52] flex items-center justify-between gap-4 shrink-0">
               <div className="min-w-0">
                 <p className="text-xs font-mono text-[#38BDF8]">Manager Identity Studio</p>
-                <h3 id="avatar-modal-title" className="font-display text-2xl font-bold text-white leading-tight truncate">
+                <h3 id="avatar-modal-title" className="font-display text-xl sm:text-2xl font-bold text-white leading-tight truncate">
                   Manager Personalization
                 </h3>
               </div>
@@ -6963,7 +7314,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="p-4 max-h-[70vh] overflow-y-auto">
+            <div className="flex-1 min-h-0 p-4 overflow-y-auto modal-scroll-body">
               <Suspense
                 fallback={
                   <div className="py-12 text-center text-xs font-mono text-[#38BDF8] animate-pulse">
@@ -6982,7 +7333,7 @@ export default function App() {
               </Suspense>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-[#1B2D52] flex items-center justify-end gap-2.5">
+            <div className="px-4 sm:px-5 py-3 border-t border-[#1B2D52] flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setDraftAvatar(null)}
@@ -7009,9 +7360,9 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="hub-exit-title"
-          className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
         >
-          <div className="w-full max-w-sm rounded-xl border border-[#1B2D52] bg-[#0D1629] p-5 shadow-2xl space-y-4">
+          <div className="w-full max-w-sm max-h-full overflow-y-auto modal-scroll-body rounded-xl border border-[#1B2D52] bg-[#0D1629] p-4 sm:p-5 shadow-2xl space-y-3.5">
             <div className="flex items-center justify-between gap-3">
               <h3 id="hub-exit-title" className="font-display text-xl font-bold text-white">
                 Exit Club Legacy
@@ -7046,18 +7397,6 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setExitDialogOpen(false);
-                  setShowCreateClubScreen(true);
-                  setActiveCareerId(null);
-                }}
-                className="w-full py-2.5 px-3 rounded-lg border border-[#1B2D52] bg-[#081020] hover:border-[#0088FF] text-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-              >
-                <Building2 className="w-4 h-4 text-[#38BDF8]" />
-                <span>Switch / Create Club</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setExitDialogOpen(false);
                   void handleSignOut();
                 }}
                 className="w-full py-2.5 px-3 rounded-lg bg-[#FF2800] hover:bg-[#FF3D1A] text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
@@ -7083,12 +7422,19 @@ export default function App() {
           <PaymentCheckoutModal
             packId={checkoutPackId}
             isAdmin={Boolean(syncedAccount?.isAdmin)}
-            onClose={() => setCheckoutPackId(null)}
+            onClose={() => {
+              setCheckoutPackId(null);
+              setPendingAcademyCandidateId(null);
+            }}
             onCompleted={applyVerifiedStorePurchase}
-            onCancelled={(providerLabel) =>
-              showToast(`${providerLabel} Checkout Cancelled`, 'No payment was charged.')
-            }
-            onFailed={(message) => showToast('Purchase Verification Failed', message)}
+            onCancelled={(providerLabel) => {
+              setPendingAcademyCandidateId(null);
+              showToast(`${providerLabel} Checkout Cancelled`, 'No payment was charged.');
+            }}
+            onFailed={(message) => {
+              setPendingAcademyCandidateId(null);
+              showToast('Purchase Verification Failed', message);
+            }}
           />
         )}
         {privacyModalOpen && (
@@ -7119,12 +7465,12 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Non-Overlapping Bottom-Right Toast Notification (never covers top header or page Exit buttons) */}
+      {/* Non-Overlapping Bottom-Center Toast Notification (never covers top header, right AdSense rail, or page Exit buttons) */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-[60] pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-sm rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-4 py-3 shadow-xl shadow-[#0088FF]/20 flex items-start gap-3"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[60] pointer-events-none w-[min(90%,22rem)] rounded-xl border border-[#0088FF]/60 bg-[#0D1629]/95 backdrop-blur px-3.5 py-2.5 shadow-xl shadow-[#0088FF]/20 flex items-start gap-2.5"
         >
           <Award className="w-4 h-4 text-[#FF5733] shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">

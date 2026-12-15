@@ -233,113 +233,114 @@ export const CompetitionsAchievementsView: React.FC<CompetitionsAchievementsView
 
   return (
     <div className="space-y-6">
-      {/* Header + Segmented View Switch */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-3xl font-bold text-white">
-            Competitions, Online Leagues &amp; GOAT League
-          </h2>
-          <p className="text-xs text-slate-400">
-            {career.monthLabel ?? `Season ${career.season}`} · Round {career.currentRound}/{career.totalRounds ?? 22} ·{' '}
-            {career.countryName ? `${career.countryName} · ` : ''}
-            {career.leagueName ?? 'Continental Premier Division'} · {activeZone.serverCode}
-          </p>
-        </div>
+      {/* Header + Full-Width Wrapping Competition Tabs (zero horizontal clipping at any width) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
+              Competitions, Online Leagues &amp; GOAT League
+            </h2>
+            <p className="text-xs text-slate-400">
+              {career.monthLabel ?? `Season ${career.season}`} · Round {career.currentRound}/{career.totalRounds ?? 22} ·{' '}
+              {career.countryName ? `${career.countryName} · ` : ''}
+              {career.leagueName ?? 'Continental Premier Division'} · {activeZone.serverCode}
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {onOpenFriendlyPicker && (
             <button
               type="button"
               onClick={onOpenFriendlyPicker}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 text-white text-xs font-bold flex items-center gap-1.5 shadow-md whitespace-nowrap transition-all"
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 text-white text-xs font-bold flex items-center gap-1.5 shadow-md whitespace-nowrap shrink-0 transition-all"
             >
-              <Handshake className="w-3.5 h-3.5" />
+              <Handshake className="w-3.5 h-3.5 shrink-0" />
               <span>Play Friendly</span>
             </button>
           )}
-          <div className="flex items-center p-1 rounded-xl bg-[#0D1629] border border-[#1B2D52] shrink-0 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setSubTab('table')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === 'table'
-                  ? 'bg-[#0088FF] text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Local League
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('champions')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                subTab === 'champions'
-                  ? 'bg-[#0088FF] text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Trophy className="w-3.5 h-3.5" />
-              <span>Champions League</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('cup')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                subTab === 'cup'
-                  ? 'bg-[#FF2800] text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>National Cup</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('online')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                subTab === 'online'
-                  ? 'bg-[#0088FF] text-white shadow-sm'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Wifi className="w-3.5 h-3.5" />
-              <span>Online ({fullOnlineStandings.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('goat')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                subTab === 'goat'
-                  ? 'bg-gradient-to-r from-[#0088FF] to-[#FF2800] text-white shadow-sm'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Crown className="w-3.5 h-3.5" />
-              <span>GOAT League (10/d)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('scorers')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === 'scorers'
-                  ? 'bg-[#0088FF] text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Golden Boot
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('achievements')}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === 'achievements'
-                  ? 'bg-[#0088FF] text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Achievements ({unlockedCount}/{career.achievements.length})
-            </button>
-          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1.5 rounded-xl bg-[#0D1629] border border-[#1B2D52] w-full">
+          <button
+            type="button"
+            onClick={() => setSubTab('table')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              subTab === 'table'
+                ? 'bg-[#0088FF] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Local League
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('champions')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+              subTab === 'champions'
+                ? 'bg-[#0088FF] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5 shrink-0" />
+            <span>Champions League</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('cup')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+              subTab === 'cup'
+                ? 'bg-[#FF2800] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span>National Cup</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('online')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+              subTab === 'online'
+                ? 'bg-[#0088FF] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Wifi className="w-3.5 h-3.5 shrink-0" />
+            <span>Online ({fullOnlineStandings.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('goat')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+              subTab === 'goat'
+                ? 'bg-gradient-to-r from-[#0088FF] to-[#FF2800] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5 shrink-0" />
+            <span>GOAT League (10/d)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('scorers')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              subTab === 'scorers'
+                ? 'bg-[#0088FF] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Golden Boot
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('achievements')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              subTab === 'achievements'
+                ? 'bg-[#0088FF] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Achievements ({unlockedCount}/{career.achievements.length})
+          </button>
         </div>
       </div>
 

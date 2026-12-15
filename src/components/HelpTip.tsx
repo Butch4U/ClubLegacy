@@ -64,10 +64,10 @@ export const HelpTip: React.FC<HelpTipProps> = ({
 
       {open && (
         <div
-          role="dialog"
+          role="region"
           aria-label={title}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute top-full mt-2 z-[65] w-64 sm:w-72 rounded-xl border border-[#0088FF]/55 bg-[#081122] p-3 text-left shadow-2xl shadow-black/75 ${alignClasses}`}
+          className={`absolute top-full mt-2 z-[65] w-64 sm:w-72 max-h-[220px] overflow-y-auto modal-scroll-body rounded-xl border border-[#0088FF]/55 bg-[#081122] p-3 text-left shadow-2xl shadow-black/75 ${alignClasses}`}
         >
           <div className="flex items-start justify-between gap-2 mb-1.5">
             <span className="font-display text-xs font-bold text-white leading-snug">{title}</span>

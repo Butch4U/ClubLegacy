@@ -121,9 +121,9 @@ export function initPwaSupport(): void {
             fallbackRegister();
             return;
           }
-          // Check for fresh app builds every 60 minutes while online
+          // Check for fresh app builds every 60 minutes while online & visible
           window.setInterval(() => {
-            if (navigator.onLine) {
+            if (navigator.onLine && document.visibilityState === 'visible') {
               void registration.update().catch(() => {});
             }
           }, 60 * 60 * 1000);

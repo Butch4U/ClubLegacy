@@ -1,0 +1,200 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  GOOGLE_ADSENSE_BANNER_SLOT,
+  GOOGLE_ADSENSE_CLIENT_ID,
+  pushDisplayAdSlot,
+} from '../services/rewardedAds';
+
+interface AdBannerSlotProps {
+  /** Unique key per placement context (e.g., "club-legacy-web-right-rail") */
+  placementId?: string;
+  /** Optional explicit AdSense ad unit slot ID */
+  slotId?: string;
+  /** Compact fixed right-hand vertical rail (120x240, smallest valid AdSense vertical unit) or horizontal banner */
+  variant?: 'right-rail' | 'banner';
+  /** When true, only renders in standard website browser sessions (never inside Android TWA / installed PWA app) */
+  webOnly?: boolean;
+}
+
+/**
+ * Detects whether the app is running as the website version in a browser tab,
+ * excluding installed Google Play Android apps (TWA / WebView) and standalone installed PWAs.
+ */
+export function isWebsiteBrowserRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.AndroidAdMob) return false;
+  if (typeof document !== 'undefined' && document.referrer.startsWith('android-app://')) {
+    return false;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (ua.includes('; wv)')) {
+    return false;
+  }
+  const nav = navigator as Navigator & { standalone?: boolean };
+  if (nav.standalone === true) return false;
+  if (typeof window.matchMedia === 'function') {
+    if (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: minimal-ui)').matches ||
+      window.matchMedia('(display-mode: window-controls-overlay)').matches
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Policy-compliant fixed-dimension Google AdSense display unit for the website version.
+ * - Uses `data-full-width-responsive="false"` and fixed dimensions (`120x240` smallest valid vertical
+ *   unit on the right rail) so AdSense NEVER injects `height: auto !important` onto parent flex containers.
+ * - NEVER conditionally unmounts or inserts siblings around `<ins>` after mount so React
+ *   cannot hit NotFoundError (removeChild/insertBefore) if AdSense mutates the slot DOM.
+ */
+export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
+  ({
+    placementId = 'club-legacy-web-right-rail',
+    slotId,
+    variant = 'right-rail',
+    webOnly = true,
+  }) => {
+    const [isWebSession, setIsWebSession] = useState<boolean>(() =>
+      webOnly ? isWebsiteBrowserRuntime() : true
+    );
+    const resolvedSlot = (slotId || GOOGLE_ADSENSE_BANNER_SLOT || '').trim();
+    const insRef = useRef<HTMLModElement | null>(null);
+    const [adFilled, setAdFilled] = useState(false);
+
+    useEffect(() => {
+      if (!webOnly) {
+        setIsWebSession(true);
+        return;
+      }
+      const update = () => setIsWebSession(isWebsiteBrowserRuntime());
+      update();
+      const mqStandalone = window.matchMedia?.('(display-mode: standalone)');
+      mqStandalone?.addEventListener?.('change', update);
+      return () => {
+        mqStandalone?.removeEventListener?.('change', update);
+      };
+    }, [webOnly]);
+
+    useEffect(() => {
+      if (!isWebSession) return;
+      const insEl = insRef.current;
+      if (!insEl || !resolvedSlot) return;
+
+      let cancelled = false;
+      let retryTimer: number | null = null;
+      let watchdogTimer: number | null = null;
+
+      const checkFilled = () => {
+        if (cancelled || !insEl) return;
+        const status = insEl.getAttribute('data-ad-status');
+        const hasIframe = Boolean(insEl.querySelector('iframe'));
+        if (status === 'filled' || hasIframe) {
+          setAdFilled(true);
+        } else if (status === 'unfilled') {
+          setAdFilled(false);
+        }
+      };
+
+      const observer = new MutationObserver(checkFilled);
+      observer.observe(insEl, {
+        attributes: true,
+        childList: true,
+        attributeFilter: ['data-ad-status', 'data-adsbygoogle-status'],
+      });
+
+      const attemptPush = () => {
+        if (cancelled || !insEl) return;
+        const pushed = pushDisplayAdSlot(insEl);
+        if (!pushed && insEl.offsetWidth < 110) {
+          retryTimer = window.setTimeout(attemptPush, 500);
+        }
+      };
+
+      const rafId = window.requestAnimationFrame(attemptPush);
+      watchdogTimer = window.setTimeout(checkFilled, 5_000);
+
+      return () => {
+        cancelled = true;
+        observer.disconnect();
+        window.cancelAnimationFrame(rafId);
+        if (retryTimer !== null) window.clearTimeout(retryTimer);
+        if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+      };
+    }, [isWebSession, placementId, resolvedSlot]);
+
+    if (!isWebSession) {
+      return null;
+    }
+
+    if (variant === 'right-rail') {
+      return (
+        <aside
+          aria-label="Football & Sports Advertisement"
+          data-ad-placement={placementId}
+          data-ad-topic="football soccer sports management game"
+          className="landscape-ad-rail w-[126px] shrink-0 h-full border-l border-[#1B2D52] bg-[#070E1C] flex flex-col items-center justify-center px-[3px] py-1.5 select-none"
+        >
+          <span className="text-[9px] font-mono uppercase tracking-[0.16em] text-slate-500 mb-1 leading-none">
+            Ad
+          </span>
+          <div className="relative w-[120px] h-[240px] rounded-md border border-[#1B2D52]/80 bg-[#0B152A]/90 overflow-hidden flex items-center justify-center">
+            {!adFilled && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center"
+              >
+                <span className="text-[9px] font-mono uppercase tracking-widest text-slate-500/75">
+                  Sponsored
+                </span>
+              </div>
+            )}
+            <div className="relative z-10 w-[120px] h-[240px] overflow-hidden">
+              <ins
+                ref={insRef}
+                className="adsbygoogle"
+                style={{ display: 'inline-block', width: '120px', height: '240px' }}
+                data-ad-client={GOOGLE_ADSENSE_CLIENT_ID}
+                {...(resolvedSlot ? { 'data-ad-slot': resolvedSlot } : {})}
+                data-full-width-responsive="false"
+              />
+            </div>
+          </div>
+        </aside>
+      );
+    }
+
+    if (!resolvedSlot) {
+      return null;
+    }
+
+    return (
+      <aside
+        aria-label="Football & Sports Advertisement"
+        data-ad-placement={placementId}
+        className={`w-full overflow-hidden transition-all duration-300 ${
+          adFilled ? 'mt-4 pt-3 border-t border-[#1B2D52]/60 opacity-100' : 'h-0 opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 mb-1.5 text-center">
+          Ad
+        </div>
+        <div className="w-full flex justify-center overflow-hidden">
+          <ins
+            ref={insRef}
+            className="adsbygoogle"
+            style={{ display: 'inline-block', width: '100%', maxWidth: '728px', height: '90px' }}
+            data-ad-client={GOOGLE_ADSENSE_CLIENT_ID}
+            data-ad-slot={resolvedSlot}
+            data-full-width-responsive="false"
+          />
+        </div>
+      </aside>
+    );
+  }
+);
+
+AdBannerSlot.displayName = 'AdBannerSlot';

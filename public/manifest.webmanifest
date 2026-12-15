@@ -9,6 +9,7 @@
   "scope": "/",
   "scope_extensions": [
     {
+      "type": "origin",
       "origin": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app"
     }
   ],

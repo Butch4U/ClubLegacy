@@ -11,23 +11,28 @@ import { encryptLocalData } from '../utils/cryptoVault';
 export function useDebouncedCareerStorage(
   storageKey: string,
   careers: CareerState[],
-  delayMs = 800,
+  delayMs = 1200,
   enabled = true
 ): void {
   const latestCipherRef = useRef<string | null>(null);
+  const lastSerializedRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    dirtyRef.current = true;
 
     const timer = window.setTimeout(() => {
       const serialized = JSON.stringify(careers);
+      if (serialized === lastSerializedRef.current) {
+        return;
+      }
+      dirtyRef.current = true;
       void encryptLocalData(serialized, 'career')
         .then((cipher) => {
           if (cancelled) return;
           latestCipherRef.current = cipher;
+          lastSerializedRef.current = serialized;
           try {
             window.localStorage.setItem(storageKey, cipher);
             dirtyRef.current = false;
@@ -64,10 +69,12 @@ export function useDebouncedCareerStorage(
     };
 
     window.addEventListener('beforeunload', flushEncryptedIfDirty);
+    window.addEventListener('pagehide', flushEncryptedIfDirty);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       flushEncryptedIfDirty();
       window.removeEventListener('beforeunload', flushEncryptedIfDirty);
+      window.removeEventListener('pagehide', flushEncryptedIfDirty);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [storageKey, enabled]);

@@ -3,6 +3,7 @@ import {
   getLanguageMeta,
   getTranslations,
   LanguageMeta,
+  normalizeLanguageCode,
   SUPPORTED_LANGUAGES,
   TranslationBundle,
 } from '../data/i18n';
@@ -22,8 +23,8 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 function detectInitialLanguage(): string {
   try {
     const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-    if (saved && SUPPORTED_LANGUAGES.some((l) => l.code === saved)) {
-      return saved;
+    if (saved) {
+      return normalizeLanguageCode(saved);
     }
   } catch {
     // ignore
@@ -53,9 +54,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       language,
       t,
       setLanguage: (code: string) => {
-        if (SUPPORTED_LANGUAGES.some((l) => l.code === code)) {
-          setLangCode(code);
-        }
+        setLangCode(normalizeLanguageCode(code));
       },
       allLanguages: SUPPORTED_LANGUAGES,
     }),

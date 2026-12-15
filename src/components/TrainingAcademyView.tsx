@@ -57,6 +57,7 @@ interface TrainingAcademyViewProps {
     useMatchdayCoach: boolean
   ) => void;
   onPromoteProspect: (prospectId: string) => void;
+  onOpenYouthAcademy?: () => void;
   onOpenSponsorVideo: () => void;
 }
 
@@ -255,7 +256,7 @@ export const TrainingAcademyView: React.FC<TrainingAcademyViewProps> = ({
   videoRecoveriesRemaining,
   maxVideoRecoveries,
   onRunTrainingSession,
-  onPromoteProspect,
+  onOpenYouthAcademy,
   onOpenSponsorVideo,
 }) => {
   const [activeCategory, setActiveCategory] = useState<TrainingCategory>('attack');
@@ -1089,72 +1090,53 @@ export const TrainingAcademyView: React.FC<TrainingAcademyViewProps> = ({
       {/* 5. Bottom Split: Youth Academy (7 cols) + Closest to Level Up (5 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-7 rounded-xl border border-slate-800 bg-[#131B24] p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
             <div className="flex items-center gap-2.5">
-              <GraduationCap className="w-5 h-5 text-amber-400" />
+              <GraduationCap className="w-5 h-5 text-amber-400 shrink-0" />
               <div>
                 <h3 className="text-base font-semibold text-white flex items-center gap-1.5">
-                  <span>Youth Academy Prospects</span>
+                  <span>Youth Academy</span>
                   <HelpTip
-                    title="Youth Academy & Special Traits"
-                    text="Upgrading your Youth Academy accelerates prospect development after each matchday. Once a prospect reaches 100%, promote them directly into your senior squad as a red PRODIGY with their signature trait."
+                    title="Dedicated Youth Academy Page"
+                    text="Visit the Youth Academy page every day to pick from 3 young prospects (ages 16+). Your 1st daily signing is free, they train for 10 days (8 days if they turn into a PRODIGY), and then you can hire or sell them."
                   />
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Academy Lv.{club.facilities.academyLevel} · Prospects advance after every matchday and can be promoted at 100%.
+                  Academy Lv.{club.facilities.academyLevel} · {academy.length} active{' '}
+                  {academy.length === 1 ? 'trainee' : 'trainees'} in development.
                 </p>
               </div>
             </div>
+            {onOpenYouthAcademy && (
+              <button
+                type="button"
+                onClick={onOpenYouthAcademy}
+                className="px-4 py-2 rounded-lg bg-[#0088FF] hover:bg-[#1996FF] text-white text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                Open Youth Academy
+              </button>
+            )}
           </div>
 
-          <div className="space-y-3">
-            {academy.map((prospect) => {
-              const ready = prospect.progress >= 100;
-              return (
-                <div
-                  key={prospect.id}
-                  className="p-4 rounded-lg border border-slate-800 bg-[#0B1117] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-emerald-400 font-semibold">
-                        {prospect.position}
-                      </span>
-                      <span className="text-sm font-semibold text-white">{prospect.name}</span>
-                      <SpecialPlayerTag label={prospect.trait} />
-                    </div>
-                    <div className="text-xs text-slate-400 font-mono tabular-nums">
-                      Age {prospect.age} · {prospect.nationality} · OVR {prospect.rating} / POT{' '}
-                      {prospect.potential}
-                    </div>
-                    <div className="flex items-center gap-2.5 pt-1">
-                      <div className="w-40 h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full ${ready ? 'bg-amber-400' : 'bg-emerald-400'}`}
-                          style={{ width: `${Math.min(100, prospect.progress)}%` }}
-                        />
-                      </div>
-                      <span className="text-xs font-mono text-slate-400 tabular-nums">
-                        {Math.min(100, prospect.progress)}% Ready
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={!ready}
-                    onClick={() => onPromoteProspect(prospect.id)}
-                    className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      ready
-                        ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                        : 'border border-slate-800 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    {ready ? 'Promote to First Team' : 'Developing...'}
-                  </button>
-                </div>
-              );
-            })}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-3.5 space-y-1">
+              <div className="text-slate-400">Daily Intake</div>
+              <div className="text-sm font-bold text-white">3 Options / Day</div>
+              <div className="text-[11px] text-emerald-300">1st Free · 2nd €2.99 · 3rd €5.99</div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-3.5 space-y-1">
+              <div className="text-slate-400">Training Program</div>
+              <div className="text-sm font-bold text-white">10-Day Graduation</div>
+              <div className="text-[11px] text-slate-400">Hire to squad or sell for cash</div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-3.5 space-y-1">
+              <div className="text-slate-400">Breakthrough</div>
+              <div className="flex items-center gap-1.5">
+                <SpecialPlayerTag label="PRODIGY" size="xs" />
+                <span className="text-sm font-bold text-white">Day 8</span>
+              </div>
+              <div className="text-[11px] text-slate-400">Early hire or sell on 8th day</div>
+            </div>
           </div>
         </section>
 

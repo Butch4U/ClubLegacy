@@ -236,7 +236,8 @@ service cloud.firestore {
           'cash_pack_499', 'cash_pack_999', 'cash_pack_1999',
           'boost_pack_499', 'boost_pack_999', 'boost_pack_1999',
           'scout_pass_499', 'scout_pass_999', 'scout_pass_1499',
-          'kit_addon_patterns', 'kit_addon_metallics', 'kit_addon_finishes', 'kit_addon_print'
+          'kit_addon_patterns', 'kit_addon_metallics', 'kit_addon_finishes', 'kit_addon_print',
+          'academy_intake_slot_2', 'academy_intake_slot_3'
         ]
         && data.priceEur is string && data.priceEur.size() >= 3 && data.priceEur.size() <= 16
         && data.provider is string && data.provider in ['google_play_twa', 'paypal', 'sandbox_preview']
@@ -254,7 +255,9 @@ service cloud.firestore {
           || (data.productId == 'kit_addon_patterns' && data.cashGranted == 0)
           || (data.productId == 'kit_addon_metallics' && data.cashGranted == 0)
           || (data.productId == 'kit_addon_finishes' && data.cashGranted == 0)
-          || (data.productId == 'kit_addon_print' && data.cashGranted == 0))
+          || (data.productId == 'kit_addon_print' && data.cashGranted == 0)
+          || (data.productId == 'academy_intake_slot_2' && data.cashGranted == 0)
+          || (data.productId == 'academy_intake_slot_3' && data.cashGranted == 0))
         && (!('boostShotsGranted' in data) || (data.boostShotsGranted is number && data.boostShotsGranted >= 0 && data.boostShotsGranted <= 150))
         && data.verified is bool
         && data.createdAt is timestamp;

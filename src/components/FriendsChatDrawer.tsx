@@ -816,9 +816,12 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Friends, Chat & Invite Hub"
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end overflow-hidden"
     >
-      <div className="w-full max-w-md h-full bg-[#0E151D] border-l border-slate-800 flex flex-col shadow-2xl">
+      <div className="w-full max-w-md h-full max-h-full overflow-hidden bg-[#0E151D] border-l border-slate-800 flex flex-col shadow-2xl">
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -870,7 +873,8 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
 
         {/* GUEST MODE LOCKED STATE */}
         {isLockedGuest ? (
-          <div className="flex-1 overflow-y-auto p-5 flex flex-col items-center justify-center text-center gap-4">
+          <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-5 flex flex-col items-center text-center gap-4">
+            <div className="my-auto flex flex-col items-center gap-4 w-full">
             <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
               <Lock className="w-7 h-7 text-amber-400" />
             </div>
@@ -904,6 +908,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                 Sign In / Create Free Account
               </button>
             )}
+            </div>
           </div>
         ) : (
           <>
@@ -1009,7 +1014,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
 
             {/* TAB 1: FRIENDS LIST */}
             {tab === 'friends' && (
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 space-y-4">
                 <form onSubmit={handleSendFriendRequest} className="space-y-2">
                   <label className="block text-[11px] font-mono text-slate-400 uppercase tracking-wider">
                     {t.addFriendPlaceholder}
@@ -1123,7 +1128,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
 
             {/* TAB 2: REQUESTS */}
             {tab === 'requests' && (
-              <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 space-y-5">
                 <div className="rounded-lg border border-slate-800 bg-[#0A0F14] px-3 py-2 flex items-center justify-between text-[11px]">
                   <span className="text-slate-400">
                     Request Privacy:{' '}
@@ -1225,7 +1230,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
 
             {/* TAB 3: INVITE A FRIEND & REFERRAL BONUSES */}
             {tab === 'invite' && (
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 space-y-4">
                 {/* Personal Invite Card */}
                 <div className="rounded-xl border border-amber-500/35 bg-gradient-to-br from-amber-500/10 via-[#0A0F14] to-emerald-500/10 p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
@@ -1789,7 +1794,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                   </div>
                 )}
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 space-y-2.5">
                   <div className="text-[10px] font-mono text-center text-slate-400 pb-1 leading-relaxed">
                     AES-256 Encrypted Chat · Friendly football banter welcome! Sexual services, drugs,
                     and illegal offers are strictly blocked &amp; lead to account deletion.

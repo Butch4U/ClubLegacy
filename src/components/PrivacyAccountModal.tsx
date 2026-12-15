@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { Database, ExternalLink, Lock, ShieldCheck, Trash2, UserX, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Database,
+  ExternalLink,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  UserX,
+  X,
+} from 'lucide-react';
 import {
   deleteCurrentUserAccountAndData,
   deleteCurrentUserDataOnly,
@@ -32,74 +40,110 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingData && !deletingAccount) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, deletingData, deletingAccount, onClose]);
+
   if (!open) return null;
 
-  const canConfirmAccountDelete = confirmAccountText.trim().toUpperCase() === 'DELETE';
-
-  const handleDeleteMyData = async () => {
+  const handleDeleteDataOnly = async () => {
     if (!confirmDataCheck || deletingData) return;
     setDeletingData(true);
     setDataError(null);
-    const result = await deleteCurrentUserDataOnly(isGuestMode ? null : account);
-    setDeletingData(false);
-    if (result.ok) {
-      setConfirmDataCheck(false);
+    try {
+      const result = await deleteCurrentUserDataOnly(account);
+      if (!result.ok) {
+        setDataError(result.error);
+        return;
+      }
       setDataDeletedDone(true);
+      setConfirmDataCheck(false);
       onDataDeleted();
-      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to erase saved data.';
+      setDataError(msg);
+    } finally {
+      setDeletingData(false);
     }
-    setDataError(result.error);
   };
 
+  const canConfirmAccountDelete = confirmAccountText.trim().toUpperCase() === 'DELETE';
+
   const handleDeleteEntireAccount = async () => {
-    if (!account || !canConfirmAccountDelete || deletingAccount) return;
+    if (!canConfirmAccountDelete || deletingAccount || !account) return;
     setDeletingAccount(true);
     setAccountError(null);
-    const result = await deleteCurrentUserAccountAndData(account);
-    setDeletingAccount(false);
-    if (result.ok) {
+    try {
+      const result = await deleteCurrentUserAccountAndData(account);
+      if (!result.ok) {
+        if (result.requiresRecentLogin) {
+          setAccountError(
+            'For your security, please Sign Out and Sign In again, then tap "Delete Entire Account" to complete permanent removal.'
+          );
+        } else {
+          setAccountError(result.error);
+        }
+        return;
+      }
       setConfirmAccountText('');
       onAccountDeleted();
-      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to delete account right now.';
+      setAccountError(msg);
+    } finally {
+      setDeletingAccount(false);
     }
-    setAccountError(result.error);
   };
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="privacy-modal-title"
+      aria-label="Privacy, Security & Account Data"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !deletingData && !deletingAccount) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[#1B2D52] bg-[#0B1325] text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-[#1B2D52] flex items-center justify-between gap-3 bg-[#081020]">
+      <div className="w-full max-w-2xl h-full max-h-full sm:h-auto sm:max-h-[92%] rounded-2xl border border-[#1B2D52] bg-[#0B1426] shadow-2xl overflow-hidden flex flex-col">
+        {/* Header — always pinned and visible */}
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3.5 border-b border-[#1B2D52] bg-[#081020] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            </div>
             <div className="min-w-0">
-              <h2 id="privacy-modal-title" className="text-base font-bold text-white truncate">
-                Privacy, Encryption &amp; Data Controls
+              <h2 className="font-display text-sm sm:text-base font-bold text-white leading-tight truncate">
+                Privacy, Security &amp; Account Data
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Club Legacy — Strict Data Minimization · AES-256-GCM Encrypted
+                AES-256-GCM Encrypted Storage · Minimal Data Collection · Full User Control
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Exit privacy and settings"
-            className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-[#FF7A63] text-xs font-bold flex items-center gap-1 shrink-0 transition-colors"
+            aria-label="Exit Privacy & Account Data"
+            className="px-3 py-1.5 rounded-lg border border-[#FF2800]/65 bg-[#FF2800]/20 hover:bg-[#FF2800]/30 text-xs font-bold text-[#FF8A75] flex items-center gap-1 shrink-0 transition-colors"
           >
             <X className="w-3.5 h-3.5 shrink-0" />
             <span>Exit</span>
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 min-h-0 p-5 space-y-4 overflow-y-auto overscroll-contain text-xs leading-relaxed">
-          {/* Encryption & Data Minimization Guarantee */}
+        {/* Scrollable Body — flex-1 min-h-0 guarantees smooth vertical scrolling on mobile landscape & desktop */}
+        <div className="modal-scroll-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4 text-xs text-slate-300 leading-relaxed">
+          {/* Security & Minimization Summary */}
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2">
             <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
               <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -168,28 +212,26 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
             {dataError && (
               <div
                 role="alert"
-                className="rounded-lg border border-amber-400/50 bg-amber-950/60 px-3 py-2 text-[11px] text-amber-200"
+                className="p-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px]"
               >
                 {dataError}
               </div>
             )}
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={!confirmDataCheck || deletingData}
-                onClick={() => void handleDeleteMyData()}
-                className="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{deletingData ? 'Deleting Data...' : 'Delete My Data'}</span>
-              </button>
-            </div>
             {dataDeletedDone && (
-              <div className="text-[11px] text-emerald-400 font-semibold">
-                All your gameplay &amp; saved data has been permanently erased.
+              <div className="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-[11px]">
+                All gameplay and social data has been permanently erased. Your login account remains active.
               </div>
             )}
+
+            <button
+              type="button"
+              disabled={!confirmDataCheck || deletingData}
+              onClick={() => void handleDeleteDataOnly()}
+              className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{deletingData ? 'Erasing All Data...' : 'Delete My Data'}</span>
+            </button>
           </div>
 
           {/* BUTTON 2: DELETE ENTIRE ACCOUNT (PERMANENT) */}
@@ -197,33 +239,31 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 space-y-2.5">
               <div className="flex items-center gap-2 font-semibold text-rose-300">
                 <UserX className="w-4 h-4 shrink-0" />
-                <span>Option 2: Delete Entire Account</span>
+                <span>Option 2: Delete Entire Account (Permanent)</span>
               </div>
               <p className="text-rose-100/90">
-                Permanently deletes your entire Club Legacy account (
-                <span className="font-mono">{account.email || account.displayName}</span>), login
-                credentials, private encrypted profile, public manager card, Friend Code, social
-                links, and all encrypted local data. This cannot be undone.
+                Permanently deletes your login credentials ({account.email || account.displayName}),
+                Friend Code, encrypted cloud saves, direct messages, and local device saves. This
+                action cannot be undone.
               </p>
-              <div className="space-y-1.5">
-                <label className="block text-[11px] text-slate-300 font-medium">
-                  Type <span className="font-mono font-bold text-rose-300">DELETE</span> to confirm
+              <div className="space-y-1">
+                <label className="block text-[11px] text-rose-200 font-medium">
+                  Type <span className="font-mono font-bold text-white">DELETE</span> to confirm
                   permanent account deletion:
                 </label>
                 <input
                   type="text"
                   value={confirmAccountText}
                   onChange={(e) => setConfirmAccountText(e.target.value)}
-                  placeholder="DELETE"
-                  autoComplete="off"
-                  className="w-full px-3 py-2 rounded-lg bg-[#081020] border border-rose-500/40 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-400"
+                  placeholder="Type DELETE"
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#060B16] border border-rose-500/40 text-xs text-white font-mono focus:outline-none focus:border-rose-400"
                 />
               </div>
 
               {accountError && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-rose-400/50 bg-rose-950/60 px-3 py-2 text-[11px] text-rose-200"
+                  className="p-2 rounded-lg bg-rose-500/20 border border-rose-500/50 text-rose-100 text-[11px]"
                 >
                   {accountError}
                 </div>
@@ -261,8 +301,8 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
           </p>
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#1B2D52] bg-[#081020] flex flex-wrap items-center justify-between gap-2">
+        {/* Footer — always pinned and visible */}
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-t border-[#1B2D52] bg-[#081020] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-3 text-[11px]">
             <a
               href="/privacy-policy.html"
@@ -283,7 +323,7 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 hover:bg-[#FF2800]/25 text-xs font-bold text-[#FF7A63] flex items-center gap-1 transition-colors"
+            className="px-4 py-1.5 rounded-lg border border-[#FF2800]/65 bg-[#FF2800]/20 hover:bg-[#FF2800]/30 text-xs font-bold text-[#FF8A75] flex items-center gap-1 transition-colors"
           >
             <X className="w-3.5 h-3.5 shrink-0" />
             <span>Exit</span>

@@ -287,7 +287,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           <div className="relative z-10 flex items-center gap-2 text-xs font-mono text-[#38BDF8]">
             <ShieldCheck className="w-4 h-4 text-[#FF5733]" />
-            <span>30 LANGUAGES · LIVE FRIENDS CHAT · 24/7 SUPPORT</span>
+            <span>87 LANGUAGES · LIVE FRIENDS CHAT · 24/7 SUPPORT</span>
           </div>
 
           <div className="relative z-10 space-y-4 max-w-md">
@@ -316,7 +316,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="text-[11px] text-slate-400">Friend List &amp; Live Chat</div>
               </div>
               <div className="rounded-lg border border-[#0088FF]/40 bg-[#091224]/90 p-2.5">
-                <div className="font-display text-xl font-bold text-white">30 LANGS</div>
+                <div className="font-display text-xl font-bold text-white">87 LANGS</div>
                 <div className="text-[11px] text-slate-400">24/7 Live Support Desk</div>
               </div>
             </div>
@@ -324,8 +324,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         {/* Right Sign-In & Registration Card */}
-        <div className="lg:col-span-6 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-          <div className="w-full max-w-md rounded-xl border border-[#1B2D52] bg-[#0D1629] p-5 sm:p-6 shadow-2xl space-y-4">
+        <div className="lg:col-span-6 min-h-0 overflow-y-auto modal-scroll-body flex flex-col p-4 sm:p-6">
+          <div className="w-full max-w-md mx-auto my-auto rounded-xl border border-[#1B2D52] bg-[#0D1629] p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-3.5">
               <GameLogo size={56} className="rounded-xl shadow-md ring-1 ring-white/10" />
               <div className="min-w-0">

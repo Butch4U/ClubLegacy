@@ -36,7 +36,9 @@ type StoreSku =
   | 'kit_addon_patterns'
   | 'kit_addon_metallics'
   | 'kit_addon_finishes'
-  | 'kit_addon_print';
+  | 'kit_addon_print'
+  | 'academy_intake_slot_2'
+  | 'academy_intake_slot_3';
 
 const STORE_SKU_CATALOG: Record<
   StoreSku,
@@ -132,6 +134,20 @@ const STORE_SKU_CATALOG: Record<
     cashGranted: 0,
     boostShotsGranted: 0,
     label: 'Custom Sponsor Text & Pro Number Fonts',
+  },
+  academy_intake_slot_2: {
+    priceEur: '€2.99',
+    priceValue: '2.99',
+    cashGranted: 0,
+    boostShotsGranted: 0,
+    label: 'Youth Academy 2nd Daily Signing',
+  },
+  academy_intake_slot_3: {
+    priceEur: '€5.99',
+    priceValue: '5.99',
+    cashGranted: 0,
+    boostShotsGranted: 0,
+    label: 'Youth Academy 3rd Daily Signing',
   },
 };
 
@@ -411,6 +427,7 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
     return;
   }
   res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.sendFile(filePath);
 });
@@ -427,6 +444,7 @@ app.get('/sw.js', (_req, res) => {
     return;
   }
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.setHeader('Service-Worker-Allowed', '/');
   res.sendFile(filePath);
@@ -442,7 +460,7 @@ app.get('/workbox-:hash.js', (req, res, next) => {
   res.sendFile(filePath);
 });
 
-// Downloadable Google Play Store 30-Language Translation CSV
+// Downloadable Google Play Store 87-Language Translation CSV
 app.get('/Club-Legacy-Play-Store-Translations.csv', (_req, res) => {
   const candidates = [
     path.resolve(process.cwd(), 'dist', 'Club-Legacy-Play-Store-Translations.csv'),
@@ -457,6 +475,71 @@ app.get('/Club-Legacy-Play-Store-Translations.csv', (_req, res) => {
   res.setHeader(
     'Content-Disposition',
     'attachment; filename="Club-Legacy-Play-Store-Translations.csv"'
+  );
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+// Downloadable Google Play Store App Icon (512x512 PNG) & Feature Graphic (1024x500 PNG)
+app.get('/Club-Legacy-App-Icon-512x512.png', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'play-store-assets', 'DROP_IN_APP_ICON_512x512.png'),
+    path.resolve(process.cwd(), 'public', 'play-store-assets', 'DROP_IN_APP_ICON_512x512.png'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('App icon PNG not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Disposition', 'attachment; filename="Club-Legacy-App-Icon-512x512.png"');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+app.get('/Club-Legacy-Feature-Graphic-1024x500.png', (_req, res) => {
+  const candidates = [
+    path.resolve(
+      process.cwd(),
+      'dist',
+      'play-store-assets',
+      'DROP_IN_FEATURE_GRAPHIC_1024x500.png'
+    ),
+    path.resolve(
+      process.cwd(),
+      'public',
+      'play-store-assets',
+      'DROP_IN_FEATURE_GRAPHIC_1024x500.png'
+    ),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Feature graphic PNG not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="Club-Legacy-Feature-Graphic-1024x500.png"'
+  );
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(filePath);
+});
+
+app.get('/Club-Legacy-All-Play-Store-Assets.zip', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'play-store-assets', 'Club-Legacy-All-Play-Store-Assets.zip'),
+    path.resolve(process.cwd(), 'public', 'play-store-assets', 'Club-Legacy-All-Play-Store-Assets.zip'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).type('text/plain').send('Play Store assets bundle not found.');
+    return;
+  }
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="Club-Legacy-All-Play-Store-Assets.zip"'
   );
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.sendFile(filePath);
@@ -498,6 +581,7 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
     .filter(Boolean);
 
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.json([
     {
@@ -1378,8 +1462,7 @@ app.get('/api/sql/me', sqlApiLimiter, requireAuth, async (req: AuthRequest, res)
     res.json({ ok: true, user, clubs: savedClubs });
   } catch (error: unknown) {
     console.error('Failed to fetch SQL manager profile:', error);
-    const message = error instanceof Error ? error.message : 'Failed to load profile.';
-    res.status(500).json({ ok: false, error: message });
+    res.status(500).json({ ok: false, error: 'Failed to load manager profile.' });
   }
 });
 
@@ -1401,8 +1484,7 @@ app.post('/api/sql/me', sqlApiLimiter, requireAuth, async (req: AuthRequest, res
     res.json({ ok: true, user });
   } catch (error: unknown) {
     console.error('Failed to sync SQL manager profile:', error);
-    const message = error instanceof Error ? error.message : 'Failed to sync profile.';
-    res.status(500).json({ ok: false, error: message });
+    res.status(500).json({ ok: false, error: 'Failed to sync manager profile.' });
   }
 });
 
@@ -1447,8 +1529,7 @@ app.put('/api/sql/clubs/:careerId', sqlApiLimiter, requireAuth, async (req: Auth
     res.json({ ok: true, club });
   } catch (error: unknown) {
     console.error('Failed to save SQL club record:', error);
-    const message = error instanceof Error ? error.message : 'Failed to save club.';
-    res.status(500).json({ ok: false, error: message });
+    res.status(500).json({ ok: false, error: 'Failed to save club progress.' });
   }
 });
 
@@ -1462,8 +1543,7 @@ app.delete('/api/sql/user-data', sqlApiLimiter, requireAuth, async (req: AuthReq
     res.json({ ok: true });
   } catch (error: unknown) {
     console.error('Failed to delete SQL user data:', error);
-    const message = error instanceof Error ? error.message : 'Failed to delete user data.';
-    res.status(500).json({ ok: false, error: message });
+    res.status(500).json({ ok: false, error: 'Failed to delete user data.' });
   }
 });
 
@@ -1477,8 +1557,7 @@ app.delete('/api/sql/account', sqlApiLimiter, requireAuth, async (req: AuthReque
     res.json({ ok: true });
   } catch (error: unknown) {
     console.error('Failed to delete SQL account record:', error);
-    const message = error instanceof Error ? error.message : 'Failed to delete account.';
-    res.status(500).json({ ok: false, error: message });
+    res.status(500).json({ ok: false, error: 'Failed to delete account.' });
   }
 });
 
@@ -1561,15 +1640,23 @@ export class ErrorOverlay extends HTMLElement {}
   } else if (hasDistBuild) {
     app.use(
       express.static(distDir, {
+        etag: true,
         setHeaders(res, filePath) {
-          if (filePath.endsWith('manifest.webmanifest')) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('manifest.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Access-Control-Allow-Origin', '*');
             res.setHeader('Cache-Control', 'public, max-age=300');
           } else if (filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js')) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.setHeader('Service-Worker-Allowed', '/');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (/\.(?:png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(filePath)) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Cache-Control', 'public, max-age=604800');
           }
         },
       })
@@ -1579,6 +1666,7 @@ export class ErrorOverlay extends HTMLElement {}
         res.status(404).json({ ok: false, error: 'Not found' });
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

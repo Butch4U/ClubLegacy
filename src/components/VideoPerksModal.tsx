@@ -80,7 +80,7 @@ export const VideoPerksModal: React.FC<VideoPerksModalProps> = ({
     {
       key: 'academy',
       title: 'Youth Academy Fast-Track',
-      effect: 'Adds +35% scouting & development progress to every youth prospect in your academy.',
+      effect: 'Adds +2 training days to every Youth Academy trainee toward graduation.',
       remainingLabel: `${status.academyLeft}/2 today`,
       available: status.academyLeft > 0,
       accent: 'text-sky-400 border-sky-500/30',
@@ -138,13 +138,16 @@ export const VideoPerksModal: React.FC<VideoPerksModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.videoPerksTitle}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-4xl max-h-[92%] rounded-xl border border-slate-800 bg-[#131B24] shadow-2xl flex flex-col overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-4 shrink-0">
-          <div>
+      <div className="w-full max-w-4xl max-h-full rounded-xl border border-slate-800 bg-[#131B24] shadow-2xl flex flex-col overflow-hidden">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <div className="min-w-0">
             <p className="text-[11px] font-mono text-emerald-400 uppercase">Sponsor Broadcast Rewards</p>
-            <h3 className="font-display text-2xl font-bold text-white leading-tight">
+            <h3 className="font-display text-xl sm:text-2xl font-bold text-white leading-tight truncate">
               {t.videoPerksTitle}
             </h3>
             <p className="text-xs text-slate-400">{t.videoPerksSubtitle}</p>
@@ -152,14 +155,15 @@ export const VideoPerksModal: React.FC<VideoPerksModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close video perks"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Exit video perks"
+            className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-xs font-bold flex items-center gap-1 shrink-0 transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5 shrink-0" />
+            <span>Exit</span>
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto modal-scroll-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {cards.map((card) => {
             const Icon = card.icon;
             return (

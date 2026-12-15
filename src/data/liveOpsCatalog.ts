@@ -441,11 +441,13 @@ export type StorePackSku =
   | 'kit_addon_patterns'
   | 'kit_addon_metallics'
   | 'kit_addon_finishes'
-  | 'kit_addon_print';
+  | 'kit_addon_print'
+  | 'academy_intake_slot_2'
+  | 'academy_intake_slot_3';
 
 export interface StoreCashPack {
   id: StorePackSku;
-  category: 'cash' | 'boost' | 'scout' | 'kit';
+  category: 'cash' | 'boost' | 'scout' | 'kit' | 'academy';
   title: string;
   priceEur: string;
   priceValue: string;
@@ -709,11 +711,49 @@ export const STORE_KIT_ADDON_PACKS: StoreCashPack[] = [
   },
 ];
 
+export const STORE_ACADEMY_PACKS: StoreCashPack[] = [
+  {
+    id: 'academy_intake_slot_2',
+    category: 'academy',
+    title: 'Youth Academy 2nd Daily Signing',
+    priceEur: '€2.99',
+    priceValue: '2.99',
+    badge: '2ND YOUTH SIGNING',
+    cashAmount: 0,
+    boostShots: 0,
+    bonusPackOpens: 0,
+    fullMaintenancePass: false,
+    highlights: [
+      'Signs a 2nd youth prospect from today’s 3 Academy options',
+      'Enrolls immediately into 10-day Youth Academy training (8 days if PRODIGY)',
+      'Hire to senior squad or sell for a transfer fee upon graduation',
+    ],
+  },
+  {
+    id: 'academy_intake_slot_3',
+    category: 'academy',
+    title: 'Youth Academy 3rd Daily Signing',
+    priceEur: '€5.99',
+    priceValue: '5.99',
+    badge: '3RD YOUTH SIGNING',
+    cashAmount: 0,
+    boostShots: 0,
+    bonusPackOpens: 0,
+    fullMaintenancePass: false,
+    highlights: [
+      'Signs the 3rd & final youth prospect from today’s Academy intake',
+      'Enrolls immediately into 10-day Youth Academy training (8 days if PRODIGY)',
+      'Hire to senior squad or sell for a transfer fee upon graduation',
+    ],
+  },
+];
+
 export const ALL_STORE_PACKS: StoreCashPack[] = [
   ...STORE_CASH_PACKS,
   ...STORE_BOOST_PACKS,
   ...STORE_SCOUT_PACKS,
   ...STORE_KIT_ADDON_PACKS,
+  ...STORE_ACADEMY_PACKS,
 ];
 
 export function getScoutAdvantageForMatch(

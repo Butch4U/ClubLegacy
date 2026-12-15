@@ -18,6 +18,8 @@ const ALL_SKUS: PlayProductSku[] = [
   'kit_addon_metallics',
   'kit_addon_finishes',
   'kit_addon_print',
+  'academy_intake_slot_2',
+  'academy_intake_slot_3',
 ];
 
 interface DigitalGoodsItemDetails {

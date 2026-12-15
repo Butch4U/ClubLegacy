@@ -238,9 +238,9 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.supportTitle}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-3xl h-[92%] max-h-[620px] rounded-xl border border-slate-800 bg-[#131B24] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-3xl h-full max-h-[620px] rounded-xl border border-slate-800 bg-[#131B24] shadow-2xl flex flex-col overflow-hidden">
         {/* Header with 30-Language Selector */}
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

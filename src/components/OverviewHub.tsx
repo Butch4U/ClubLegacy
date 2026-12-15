@@ -90,7 +90,7 @@ interface OverviewHubProps {
   onStartTournamentMatch?: (fixture: Fixture) => void;
 }
 
-export const OverviewHub: React.FC<OverviewHubProps> = ({
+export const OverviewHub: React.FC<OverviewHubProps> = React.memo(({
   career,
   nextLeagueFixture,
   nowMs,
@@ -1114,10 +1114,13 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Club Inbox Message"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenMessageId(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 overflow-hidden"
         >
-          <div className="w-full max-w-lg rounded-xl border border-[#0088FF]/50 bg-[#0D1629] shadow-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#1B2D52] bg-[#081020] flex items-center justify-between gap-3">
+          <div className="w-full max-w-lg max-h-full flex flex-col rounded-xl border border-[#0088FF]/50 bg-[#0D1629] shadow-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#1B2D52] bg-[#081020] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Mail className="w-4 h-4 text-[#FF5733] shrink-0" />
                 <div className="min-w-0">
@@ -1130,14 +1133,15 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
               <button
                 type="button"
                 onClick={() => setOpenMessageId(null)}
-                aria-label="Close message"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52]"
+                aria-label="Exit message"
+                className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-xs font-bold flex items-center gap-1 shrink-0 transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5 shrink-0" />
+                <span>Exit</span>
               </button>
             </div>
 
-            <div className="p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 space-y-4">
               <p className="text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-line">
                 {openMsg.body}
               </p>
@@ -1174,7 +1178,7 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
                       )}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => onResolveOffer(openMsg.id, true)}
@@ -1193,24 +1197,25 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
                   )}
                 </div>
               )}
+            </div>
 
-              {/* Quick prev/next inbox switcher */}
-              <div className="flex items-center justify-between pt-2 border-t border-[#1B2D52]">
-                <span className="text-[11px] font-mono text-slate-400">
-                  {career.inbox.length} total messages
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenMessageId(null)}
-                  className="px-3 py-1.5 rounded-lg bg-[#1B2D52] hover:bg-[#0088FF] text-xs font-semibold text-white transition-colors"
-                >
-                  Close
-                </button>
-              </div>
+            {/* Sticky Inbox Footer */}
+            <div className="px-4 py-2.5 border-t border-[#1B2D52] bg-[#081020] flex items-center justify-between shrink-0">
+              <span className="text-[11px] font-mono text-slate-400">
+                {career.inbox.length} total messages
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMessageId(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1B2D52] hover:bg-[#0088FF] text-xs font-semibold text-white transition-colors"
+              >
+                Exit
+              </button>
             </div>
           </div>
         </div>
       )}
     </div>
   );
-};
+});
+OverviewHub.displayName = 'OverviewHub';

@@ -12,19 +12,26 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Club Legacy — Football Manager</title>
     <meta name="description" content="Strategic football management game combining real-time 2D match tactics, dynamic player development, transfer auctions, and club campus building." />
+    <meta name="keywords" content="football manager, soccer manager game, football tactics, online football league, champions league, national cup, football club, soccer transfers, stadium builder, football boots, sports management" />
     <meta property="og:title" content="Club Legacy — Football Manager" />
     <meta property="og:description" content="Strategic football management game combining real-time 2D match tactics, dynamic player development, transfer auctions, and club campus building." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Club Legacy — Football Manager",
+        "genre": ["Football", "Soccer", "Sports Management", "Football Manager"],
+        "applicationCategory": "Game",
+        "operatingSystem": "Web, Android",
+        "keywords": "football, soccer, football manager, soccer tactics, live 2D football matches, football club management, stadium, transfer auctions"
+      }
+    </script>
     <meta name="google-adsense-account" content="ca-pub-6347791058416680" />
-    <script
-      async
-      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6347791058416680"
-      crossorigin="anonymous"
-      data-ad-frequency-hint="30s"
-    ></script>
     <script>
       window.adsbygoogle = window.adsbygoogle || [];
       window.adBreak = window.adConfig = function (o) {
@@ -34,6 +41,19 @@
           // Ignored gracefully when offline or blocked
         }
       };
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+      }
+      window.addEventListener('load', function () {
+        if (document.querySelector('script[data-club-legacy-adsense]')) return;
+        var s = document.createElement('script');
+        s.async = true;
+        s.crossOrigin = 'anonymous';
+        s.setAttribute('data-club-legacy-adsense', '1');
+        s.setAttribute('data-ad-frequency-hint', '30s');
+        s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6347791058416680';
+        document.head.appendChild(s);
+      });
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

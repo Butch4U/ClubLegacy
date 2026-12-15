@@ -113,9 +113,9 @@ export const MusicControlWidget: React.FC<MusicControlWidgetProps> = ({ compact 
 
       {menuOpen && (
         <div
-          role="dialog"
+          role="region"
           aria-label="Football Soundtrack Mixer"
-          className="absolute top-full right-0 mt-2 w-[285px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[#0088FF]/55 bg-[#0A1326]/98 backdrop-blur-md shadow-2xl shadow-black/70 p-3.5 space-y-3 z-[65]"
+          className="absolute top-full right-0 mt-2 w-[285px] max-w-[min(285px,88vw)] max-h-[250px] sm:max-h-[360px] overflow-y-auto modal-scroll-body rounded-2xl border border-[#0088FF]/55 bg-[#0A1326]/98 backdrop-blur-md shadow-2xl shadow-black/70 p-3.5 space-y-3 z-[65]"
         >
           {/* Header & Master Toggle */}
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#1B2D52]">

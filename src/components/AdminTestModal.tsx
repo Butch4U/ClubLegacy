@@ -204,25 +204,28 @@ export const AdminTestModal: React.FC<AdminTestModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Admin Testing Panel"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-3xl max-h-[92%] rounded-xl border border-[#0088FF]/50 bg-[#0D1629] shadow-2xl flex flex-col overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#1B2D52] bg-[#081020] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#FF2800]/15 border border-[#FF2800]/45 flex items-center justify-center">
+      <div className="w-full max-w-3xl max-h-full rounded-xl border border-[#0088FF]/50 bg-[#0D1629] shadow-2xl flex flex-col overflow-hidden">
+        <div className="px-4 sm:px-5 py-3 border-b border-[#1B2D52] bg-[#081020] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#FF2800]/15 border border-[#FF2800]/45 flex items-center justify-center shrink-0">
               <Shield className="w-4 h-4 text-[#FF5733]" />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[10px] font-mono uppercase tracking-wider text-[#38BDF8]">
                 Developer Testing Mode
               </p>
-              <h3 className="font-display text-2xl font-bold text-white leading-none">
+              <h3 className="font-display text-xl sm:text-2xl font-bold text-white leading-none truncate">
                 Admin Test Controls
               </h3>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             {hasActiveCareer && (
               <span className="hidden sm:inline text-xs font-mono text-slate-400">
                 {clubName} · R{currentRound}/{totalRounds}
@@ -231,15 +234,16 @@ export const AdminTestModal: React.FC<AdminTestModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close admin panel"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+              aria-label="Exit admin panel"
+              className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-xs font-bold flex items-center gap-1 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Exit</span>
             </button>
           </div>
         </div>
 
-        <div className="p-4 overflow-y-auto">
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto modal-scroll-body">
           {!hasActiveCareer ? (
             <div className="rounded-xl border border-[#1B2D52] bg-[#081020] p-6 text-center space-y-2">
               <Activity className="w-7 h-7 text-[#38BDF8] mx-auto" />

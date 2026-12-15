@@ -1,26 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Club Legacy — Android 13+ (API 33+) Advertising ID & AdMob Manifest Snippet
-  Include this permission inside app/src/main/AndroidManifest.xml when building
-  club.legacy1.aab via Bubblewrap / PWABuilder / Android Studio so Google Play
-  accepts the Advertising ID declaration cleanly.
+  Club Legacy — Android 13+ (API 33+) Advertising ID Manifest
+  Synchronized with app/src/main/AndroidManifest.xml for club.legacy1.aab builds
+  (Android Studio / Bubblewrap / PWABuilder) so Google Play accepts Advertising ID cleanly.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="club.legacy1.aab">
 
-    <!-- Required for Google Play Android 13+ (API 33+) Advertising ID declaration -->
+    <!-- Required by Google Play for apps targeting Android 13 (API 33) or higher that use Advertising ID -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 
-    <!-- Ensure device GPS/location permissions are NOT requested -->
+    <!-- Required for online matches, cloud sync, transfer auctions, and ads -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <application>
-        <!--
-          Optional: When bundling native Google Mobile Ads SDK in the Android wrapper,
-          uncomment and set your AdMob Application ID (ca-app-pub-6347791058416680~XXXXXXXXXX):
+    <!-- Explicitly ensure device location permissions are never added -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        tools:node="remove" />
+
+    <application
+        android:allowBackup="true"
+        android:label="Club Legacy"
+        android:supportsRtl="true">
+
         <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-6347791058416680~YOUR_ADMOB_APP_ID" />
-        -->
+            android:name="asset_statements"
+            android:resource="@string/assetStatements" />
     </application>
 </manifest>

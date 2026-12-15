@@ -123,14 +123,14 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-[#040812]/72 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-[75] bg-[#040812]/72 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="tutorial-step-title"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[#0088FF]/60 bg-[#081122] text-slate-100 shadow-2xl shadow-black/80 overflow-hidden">
+      <div className="w-full max-w-lg max-h-full flex flex-col rounded-2xl border border-[#0088FF]/60 bg-[#081122] text-slate-100 shadow-2xl shadow-black/80 overflow-hidden">
         {/* Top Bar with Skip Tutorial button */}
-        <div className="px-5 py-3.5 border-b border-[#1B2D52] bg-[#0B162C] flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 border-b border-[#1B2D52] bg-[#0B162C] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <GameLogo size={28} className="rounded-md shrink-0" />
             <div className="min-w-0">
@@ -144,24 +144,25 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
             <button
               type="button"
               onClick={handleSkip}
-              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-[#FF2800]/60 bg-[#101C36] hover:bg-[#FF2800]/15 text-xs font-semibold text-slate-200 hover:text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-[#FF2800]/60 bg-[#101C36] hover:bg-[#FF2800]/15 text-xs font-semibold text-slate-200 hover:text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <SkipForward className="w-3.5 h-3.5 text-[#FF5733]" />
-              <span>Skip Tutorial</span>
+              <span>Skip</span>
             </button>
             <button
               type="button"
               onClick={handleSkip}
-              aria-label="Close tutorial"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors"
+              aria-label="Exit tutorial"
+              className="px-2.5 py-1.5 rounded-lg border border-[#FF2800]/55 bg-[#FF2800]/15 text-[#FF7A63] hover:bg-[#FF2800]/25 text-xs font-bold inline-flex items-center gap-1 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Exit</span>
             </button>
           </div>
         </div>
 
         {/* Step Content */}
-        <div className="p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto modal-scroll-body p-4 sm:p-5 space-y-4">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-[#0088FF]/15 border border-[#0088FF]/45 flex items-center justify-center shrink-0">
               <Icon className="w-5 h-5 text-[#38BDF8]" />
@@ -199,7 +200,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
         </div>
 
         {/* Navigation Footer */}
-        <div className="px-5 py-3.5 border-t border-[#1B2D52] bg-[#060B16] flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 border-t border-[#1B2D52] bg-[#060B16] flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             disabled={isFirst}
