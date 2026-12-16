@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "club.legacy1.aab",
+      "sha256_cert_fingerprints": [
+        "64:24:56:17:F2:EC:C9:52:24:2B:B9:27:0C:44:7B:C8:CF:6F:BA:0A:11:78:FA:3E:D5:0C:F9:F9:D2:30:85:66"
+      ]
+    }
+  }
+]
