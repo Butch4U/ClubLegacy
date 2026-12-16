@@ -10,10 +10,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Club Legacy" />
     <style>html,body,#root{background-color:#060b16;color:#f1f5f9;margin:0;padding:0;height:100%;width:100%;}</style>
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <title>Club Legacy — Football Manager</title>
     <meta name="description" content="Strategic football management game combining real-time 2D match tactics, dynamic player development, transfer auctions, and club campus building." />
     <meta name="keywords" content="football manager, soccer manager game, football tactics, online football league, champions league, national cup, football club, soccer transfers, stadium builder, football boots, sports management" />
@@ -47,7 +47,7 @@
       window.addEventListener('load', function () {
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker
-            .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+            .register('./sw.js', { scope: './', updateViaCache: 'none' })
             .catch(function () {});
         }
       });

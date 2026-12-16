@@ -605,7 +605,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 protected and used <strong>solely to create and secure your account</strong>. We never
                 store unnecessary personal data.{' '}
                 <a
-                  href="/privacy-policy.html"
+                  href={`${import.meta.env.BASE_URL}privacy-policy.html`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="underline text-emerald-300 hover:text-white font-semibold whitespace-nowrap"

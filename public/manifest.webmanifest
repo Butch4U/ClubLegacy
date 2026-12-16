@@ -1,13 +1,17 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "Club Legacy — Football Manager",
   "short_name": "Club Legacy",
   "description": "Strategic football management game with live 2D matchday tactics, real-player 4-minute transfer auctions, an 8-building club campus, custom badges and kits, and global divisions.",
   "dir": "ltr",
   "lang": "en",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "scope_extensions": [
+    {
+      "type": "origin",
+      "origin": "https://butch4u.github.io"
+    },
     {
       "type": "origin",
       "origin": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app"
@@ -28,7 +32,12 @@
     "entertainment"
   ],
   "prefer_related_applications": false,
-  "related_applications": [],
+  "related_applications": [
+    {
+      "platform": "play",
+      "id": "club.legacy1.aab"
+    }
+  ],
   "launch_handler": {
     "client_mode": [
       "navigate-existing",
@@ -41,19 +50,19 @@
   "handle_links": "preferred",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -61,42 +70,42 @@
   ],
   "screenshots": [
     {
-      "src": "/screenshots/01_club_hub.png",
+      "src": "./screenshots/01_club_hub.png",
       "sizes": "1920x1080",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Club Legacy Overview Hub — fixtures, live standings, and Prodigy watchlist"
     },
     {
-      "src": "/screenshots/02_squad_tactics_advisor.png",
+      "src": "./screenshots/02_squad_tactics_advisor.png",
       "sizes": "1920x1080",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Squad & Tactics Command — 4-3-3 pitch, Line Tactics, and Coach Settings Advisor"
     },
     {
-      "src": "/screenshots/03_live_2d_match.png",
+      "src": "./screenshots/03_live_2d_match.png",
       "sizes": "1920x1080",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Live 2D Matchday Broadcast — real-time pitch action, dugout controls, and telemetry"
     },
     {
-      "src": "/screenshots/04_transfer_auctions.png",
+      "src": "./screenshots/04_transfer_auctions.png",
       "sizes": "1920x1080",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Live 4-Minute Transfer Auctions — 10-second soft-close overtime and Prodigy scouts"
     },
     {
-      "src": "/screenshots/05_stadium_campus_finance.png",
+      "src": "./screenshots/05_stadium_campus_finance.png",
       "sizes": "1920x1080",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Stadium, Tickets & Club Campus — ticket pricing, crowd win boost, and facility upgrades"
     },
     {
-      "src": "/screenshots/06_mobile_portrait.png",
+      "src": "./screenshots/06_mobile_portrait.png",
       "sizes": "1080x1920",
       "type": "image/png",
       "form_factor": "narrow",
@@ -108,10 +117,10 @@
       "name": "Squad & Tactics",
       "short_name": "Tactics",
       "description": "Set your starting XI and matchday formation",
-      "url": "/?view=squad",
+      "url": "./?view=squad",
       "icons": [
         {
-          "src": "/pwa-192x192.png",
+          "src": "./pwa-192x192.png",
           "sizes": "192x192",
           "type": "image/png"
         }
@@ -121,10 +130,10 @@
       "name": "Transfer Auctions",
       "short_name": "Transfers",
       "description": "Bid in live 4-minute player auctions",
-      "url": "/?view=transfers",
+      "url": "./?view=transfers",
       "icons": [
         {
-          "src": "/pwa-192x192.png",
+          "src": "./pwa-192x192.png",
           "sizes": "192x192",
           "type": "image/png"
         }
@@ -134,10 +143,10 @@
       "name": "Club Campus",
       "short_name": "Campus",
       "description": "Upgrade stadium, academy, and sponsors",
-      "url": "/?view=campus",
+      "url": "./?view=campus",
       "icons": [
         {
-          "src": "/pwa-192x192.png",
+          "src": "./pwa-192x192.png",
           "sizes": "192x192",
           "type": "image/png"
         }

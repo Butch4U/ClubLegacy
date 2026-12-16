@@ -1,6 +1,6 @@
 {
   "packageId": "club.legacy1.aab",
-  "host": "ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app",
+  "host": "butch4u.github.io",
   "name": "Club Legacy — Football Manager",
   "launcherName": "Club Legacy",
   "display": "standalone",
@@ -12,39 +12,39 @@
   "navigationDividerColorDark": "#1B2D52",
   "backgroundColor": "#060B16",
   "enableNotifications": true,
-  "startUrl": "/",
-  "iconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-512x512.png",
-  "maskableIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-maskable-512x512.png",
-  "monochromeIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png",
+  "startUrl": "/ClubLegacy/",
+  "iconUrl": "https://butch4u.github.io/ClubLegacy/pwa-512x512.png",
+  "maskableIconUrl": "https://butch4u.github.io/ClubLegacy/pwa-maskable-512x512.png",
+  "monochromeIconUrl": "https://butch4u.github.io/ClubLegacy/pwa-192x192.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "./android.keystore",
     "alias": "club-legacy-release"
   },
-  "appVersionName": "2.2.0",
-  "appVersionCode": 22,
+  "appVersionName": "2.2.1",
+  "appVersionCode": 23,
   "shortcuts": [
     {
       "name": "Squad & Tactics",
       "shortName": "Tactics",
-      "url": "/?view=squad",
-      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+      "url": "/ClubLegacy/?view=squad",
+      "chosenIconUrl": "https://butch4u.github.io/ClubLegacy/pwa-192x192.png"
     },
     {
       "name": "Transfer Auctions",
       "shortName": "Transfers",
-      "url": "/?view=transfers",
-      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+      "url": "/ClubLegacy/?view=transfers",
+      "chosenIconUrl": "https://butch4u.github.io/ClubLegacy/pwa-192x192.png"
     },
     {
       "name": "Club Campus",
       "shortName": "Campus",
-      "url": "/?view=campus",
-      "chosenIconUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/pwa-192x192.png"
+      "url": "/ClubLegacy/?view=campus",
+      "chosenIconUrl": "https://butch4u.github.io/ClubLegacy/pwa-192x192.png"
     }
   ],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/manifest.webmanifest",
+  "webManifestUrl": "https://butch4u.github.io/ClubLegacy/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {
     "playBilling": {
@@ -59,7 +59,7 @@
   ],
   "adMob": {
     "publisherId": "pub-6347791058416680",
-    "appAdsTxtUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/app-ads.txt",
+    "appAdsTxtUrl": "https://butch4u.github.io/app-ads.txt",
     "adIdPermissionRequired": true
   },
   "alphaDependencies": {
@@ -68,7 +68,7 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://ais-pre-ss5pbzzmtlhaih2wfxl2ye-364621923675.europe-west2.run.app/",
+  "fullScopeUrl": "https://butch4u.github.io/ClubLegacy/",
   "minSdkVersion": 24,
   "targetSdkVersion": 35,
   "orientation": "landscape",

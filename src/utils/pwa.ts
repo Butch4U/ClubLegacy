@@ -20,12 +20,20 @@ const listeners = new Set<Listener>();
 let initialized = false;
 let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
 
-export const OFFICIAL_DOWNLOAD_ORIGIN = 'https://club-legacy.ai.studio';
+export const OFFICIAL_DOWNLOAD_ORIGINS = [
+  'https://club-legacy.ai.studio',
+  'https://butch4u.github.io',
+] as const;
+
+export const OFFICIAL_DOWNLOAD_ORIGIN = OFFICIAL_DOWNLOAD_ORIGINS[0];
 
 export function isOfficialClubLegacyDownloadHost(originOverride?: string): boolean {
-  const origin =
-    originOverride ?? (typeof window !== 'undefined' ? window.location.origin : '');
-  return origin.trim().toLowerCase() === OFFICIAL_DOWNLOAD_ORIGIN;
+  const origin = (
+    originOverride ?? (typeof window !== 'undefined' ? window.location.origin : '')
+  )
+    .trim()
+    .toLowerCase();
+  return OFFICIAL_DOWNLOAD_ORIGINS.includes(origin as (typeof OFFICIAL_DOWNLOAD_ORIGINS)[number]);
 }
 
 function detectStandalone(): boolean {
@@ -98,9 +106,10 @@ export function initPwaSupport(): void {
   });
 
   if ('serviceWorker' in navigator) {
+    const baseUrl = import.meta.env.BASE_URL || '/';
     const registerFallbackSw = () => {
       navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .register(`${baseUrl}sw.js`, { scope: baseUrl, updateViaCache: 'none' })
         .then((reg) => {
           if (reg.active) emit({ offlineReady: true });
         })

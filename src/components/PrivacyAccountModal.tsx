@@ -167,7 +167,7 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
             </ul>
             <div className="pt-1 flex flex-wrap gap-2">
               <a
-                href="/privacy-policy.html"
+                href={`${import.meta.env.BASE_URL}privacy-policy.html`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-semibold transition-colors"
@@ -176,7 +176,7 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
               <a
-                href="/Club-Legacy-Privacy-Security-Data-Policy.docx"
+                href={`${import.meta.env.BASE_URL}Club-Legacy-Privacy-Security-Data-Policy.docx`}
                 download="Club-Legacy-Privacy-Security-Data-Policy.docx"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-semibold transition-colors"
               >
@@ -305,7 +305,7 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
         <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-t border-[#1B2D52] bg-[#081020] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-3 text-[11px]">
             <a
-              href="/privacy-policy.html"
+              href={`${import.meta.env.BASE_URL}privacy-policy.html`}
               target="_blank"
               rel="noopener noreferrer"
               className="text-sky-400 hover:text-sky-300 underline font-medium"
@@ -313,7 +313,7 @@ export const PrivacyAccountModal: React.FC<PrivacyAccountModalProps> = ({
               Full Privacy Policy
             </a>
             <a
-              href="/Club-Legacy-Privacy-Security-Data-Policy.docx"
+              href={`${import.meta.env.BASE_URL}Club-Legacy-Privacy-Security-Data-Policy.docx`}
               download="Club-Legacy-Privacy-Security-Data-Policy.docx"
               className="text-emerald-400 hover:text-emerald-300 underline font-medium"
             >

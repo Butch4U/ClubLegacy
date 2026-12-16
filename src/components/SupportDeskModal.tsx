@@ -670,7 +670,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
         <div className="px-5 py-2.5 border-t border-slate-800 bg-[#0B1117]/90 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>Developer Contact: devilz4thewin@gmail.com</span>
           <a
-            href="/privacy-policy.html"
+            href={`${import.meta.env.BASE_URL}privacy-policy.html`}
             target="_blank"
             rel="noopener noreferrer"
             className="text-emerald-400 hover:text-emerald-300 underline font-semibold"

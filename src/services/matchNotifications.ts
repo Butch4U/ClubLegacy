@@ -87,14 +87,16 @@ export async function dispatchMatchNotification(params: {
     return true;
   }
 
+  const iconUrl = `${import.meta.env.BASE_URL || '/'}pwa-192x192.png`;
+
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: iconUrl,
+          badge: iconUrl,
           tag: dedupeKey,
         });
         return true;
@@ -102,7 +104,7 @@ export async function dispatchMatchNotification(params: {
     }
     new Notification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: iconUrl,
       tag: dedupeKey,
     });
     return true;
