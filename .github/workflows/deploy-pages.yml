@@ -33,6 +33,7 @@ jobs:
       - name: Build Club Legacy for GitHub Pages
         env:
           VITE_BASE_PATH: /ClubLegacy/
+          VITE_GOOGLE_ADSENSE_BANNER_SLOT: ${{ vars.VITE_GOOGLE_ADSENSE_BANNER_SLOT }}
         run: npm run build
 
       - name: Ensure .nojekyll and SPA fallback exist

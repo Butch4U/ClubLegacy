@@ -25,7 +25,7 @@ export const GOOGLE_ADSENSE_CLIENT_ID =
   (import.meta.env.VITE_GOOGLE_ADSENSE_CLIENT as string | undefined) ||
   'ca-pub-6347791058416680';
 export const GOOGLE_ADSENSE_BANNER_SLOT =
-  (import.meta.env.VITE_GOOGLE_ADSENSE_BANNER_SLOT as string | undefined) || '';
+  (import.meta.env.VITE_GOOGLE_ADSENSE_BANNER_SLOT as string | undefined) || '5209922932';
 
 interface H5AdConfigOptions {
   preloadAdBreaks?: 'on' | 'auto';

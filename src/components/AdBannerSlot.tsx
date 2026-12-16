@@ -64,7 +64,9 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
     });
     const resolvedSlot = (slotId || GOOGLE_ADSENSE_BANNER_SLOT || '').trim();
     const insRef = useRef<HTMLModElement | null>(null);
-    const [adFilled, setAdFilled] = useState(false);
+    const [adStatus, setAdStatus] = useState<'loading' | 'filled' | 'unfilled'>(() =>
+      resolvedSlot ? 'loading' : 'unfilled'
+    );
 
     useEffect(() => {
       if (typeof window !== 'undefined' && window.AndroidAdMob) {
@@ -85,10 +87,12 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
     }, [webOnly]);
 
     useEffect(() => {
-      if (!isWebSession) return;
+      if (!isWebSession || !resolvedSlot) {
+        setAdStatus('unfilled');
+        return;
+      }
       const insEl = insRef.current;
       if (!insEl) return;
-      if (variant !== 'right-rail' && !resolvedSlot) return;
 
       let cancelled = false;
       let retryTimer: number | null = null;
@@ -97,11 +101,10 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
       const checkFilled = () => {
         if (cancelled || !insEl) return;
         const status = insEl.getAttribute('data-ad-status');
-        const hasIframe = Boolean(insEl.querySelector('iframe'));
-        if (status === 'filled' || hasIframe) {
-          setAdFilled(true);
+        if (status === 'filled') {
+          setAdStatus('filled');
         } else if (status === 'unfilled') {
-          setAdFilled(false);
+          setAdStatus('unfilled');
         }
       };
 
@@ -121,7 +124,15 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
       };
 
       const rafId = window.requestAnimationFrame(attemptPush);
-      watchdogTimer = window.setTimeout(checkFilled, 5_000);
+      watchdogTimer = window.setTimeout(() => {
+        if (cancelled || !insEl) return;
+        const status = insEl.getAttribute('data-ad-status');
+        if (status === 'filled') {
+          setAdStatus('filled');
+        } else {
+          setAdStatus('unfilled');
+        }
+      }, 8_000);
 
       return () => {
         cancelled = true;
@@ -132,39 +143,40 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
       };
     }, [isWebSession, placementId, resolvedSlot, variant]);
 
-    if (!isWebSession) {
+    if (!isWebSession || !resolvedSlot) {
       return null;
     }
+
+    const adFilled = adStatus === 'filled';
+    const adCollapsed = adStatus === 'unfilled';
 
     if (variant === 'right-rail') {
       return (
         <aside
           aria-label="Football & Sports Advertisement"
+          aria-hidden={adCollapsed}
           data-ad-placement={placementId}
           data-ad-topic="football soccer sports management game"
-          className="landscape-ad-rail w-[126px] shrink-0 h-full border-l border-[#1B2D52] bg-[#070E1C] flex flex-col items-center justify-center px-[3px] py-1.5 select-none"
+          className={`landscape-ad-rail shrink-0 h-full bg-[#070E1C] flex flex-col items-center justify-center select-none transition-all duration-300 ${
+            adCollapsed
+              ? 'w-0 px-0 py-0 border-0 opacity-0 pointer-events-none overflow-hidden'
+              : adFilled
+                ? 'w-[122px] px-[1px] py-1 border-l border-[#1B2D52] opacity-100'
+                : 'w-[122px] px-[1px] py-1 border-l border-[#1B2D52] opacity-0 pointer-events-none'
+          }`}
         >
-          <span className="text-[9px] font-mono uppercase tracking-[0.16em] text-slate-500 mb-1 leading-none">
+          <span className="text-[8px] font-mono uppercase tracking-[0.14em] text-slate-500 mb-0.5 leading-none">
             Ad
           </span>
-          <div className="relative w-[120px] h-[240px] rounded-md border border-[#1B2D52]/80 bg-[#0B152A]/90 overflow-hidden flex items-center justify-center">
-            {!adFilled && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center"
-              >
-                <span className="text-[9px] font-mono uppercase tracking-widest text-slate-500/75">
-                  Sponsored
-                </span>
-              </div>
-            )}
-            <div className="relative z-10 w-[120px] h-[240px] overflow-hidden">
+          <div className="relative w-[120px] h-[240px] max-h-[calc(100%-14px)] rounded border border-[#1B2D52]/70 bg-[#0B152A]/90 overflow-hidden flex items-center justify-center">
+            <div className="relative z-10 w-[120px] h-[240px] max-h-full overflow-hidden">
+              {/* Side */}
               <ins
                 ref={insRef}
                 className="adsbygoogle"
                 style={{ display: 'inline-block', width: '120px', height: '240px' }}
                 data-ad-client={GOOGLE_ADSENSE_CLIENT_ID}
-                {...(resolvedSlot ? { 'data-ad-slot': resolvedSlot } : {})}
+                data-ad-slot={resolvedSlot}
                 data-full-width-responsive="false"
               />
             </div>
