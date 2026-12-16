@@ -1,14 +1,20 @@
 import {
   collection,
   doc,
+  documentId,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 
@@ -190,6 +196,26 @@ export async function redeemReferralCode(params: {
   }
 }
 
+const lastSyncedReferralPayload = new Map<string, string>();
+
+function mapReferralDoc(
+  d: { id: string; data: () => Record<string, unknown> },
+  fallbackReferrerUid: string
+): ReferralRecord {
+  const data = d.data();
+  return {
+    referredUid: String(data.referredUid ?? d.id),
+    referredName: String(data.referredName ?? 'Manager'),
+    referredClub: String(data.referredClub ?? 'Club'),
+    referrerUid: String(data.referrerUid ?? fallbackReferrerUid),
+    referrerCode: String(data.referrerCode ?? ''),
+    matchesWon: Number(data.matchesWon ?? 0),
+    campusLevelSum: Number(data.campusLevelSum ?? 0),
+    clubOvr: Number(data.clubOvr ?? 70),
+    topFourFinished: Boolean(data.topFourFinished),
+  };
+}
+
 export async function syncMyReferralProgress(params: {
   myUid: string;
   myName: string;
@@ -201,6 +227,18 @@ export async function syncMyReferralProgress(params: {
 }): Promise<void> {
   const cached = referralDocCache.get(params.myUid);
   if (cached === false) return;
+
+  const cleanName = (params.myName || 'Manager').slice(0, 75);
+  const cleanClub = (params.myClub || 'Club').slice(0, 75);
+  const cleanWins = Math.max(0, Math.min(10000, Math.round(params.matchesWon)));
+  const cleanCampus = Math.max(0, Math.min(100, Math.round(params.campusLevelSum)));
+  const cleanOvr = Math.max(0, Math.min(120, Math.round(params.clubOvr)));
+  const cleanTop4 = Boolean(params.topFourFinished);
+
+  const fingerprint = `${cleanName}|${cleanClub}|${cleanWins}|${cleanCampus}|${cleanOvr}|${cleanTop4 ? 1 : 0}`;
+  if (lastSyncedReferralPayload.get(params.myUid) === fingerprint) {
+    return;
+  }
 
   try {
     const myRefDoc = doc(db, 'referrals', params.myUid);
@@ -214,16 +252,79 @@ export async function syncMyReferralProgress(params: {
     }
 
     await updateDoc(myRefDoc, {
-      referredName: (params.myName || 'Manager').slice(0, 75),
-      referredClub: (params.myClub || 'Club').slice(0, 75),
-      matchesWon: Math.max(0, Math.min(10000, Math.round(params.matchesWon))),
-      campusLevelSum: Math.max(0, Math.min(100, Math.round(params.campusLevelSum))),
-      clubOvr: Math.max(0, Math.min(120, Math.round(params.clubOvr))),
-      topFourFinished: Boolean(params.topFourFinished),
+      referredName: cleanName,
+      referredClub: cleanClub,
+      matchesWon: cleanWins,
+      campusLevelSum: cleanCampus,
+      clubOvr: cleanOvr,
+      topFourFinished: cleanTop4,
       updatedAt: serverTimestamp(),
     });
+    lastSyncedReferralPayload.set(params.myUid, fingerprint);
   } catch (err) {
     console.warn('Referral progress sync notice:', err);
+  }
+}
+
+export interface ReferralPageResult {
+  records: ReferralRecord[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+/**
+ * On-demand paginated read of invited friends' referral progress (avoids holding a permanent live listener).
+ */
+export async function fetchMyReferrals(
+  myUid: string,
+  pageSize = 25,
+  cursor?: QueryDocumentSnapshot<DocumentData> | null
+): Promise<ReferralPageResult> {
+  const safePageSize = Math.max(1, Math.min(50, pageSize));
+  try {
+    const indexedQ = cursor
+      ? query(
+          collection(db, 'referrals'),
+          where('referrerUid', '==', myUid),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          startAfter(cursor),
+          limit(safePageSize)
+        )
+      : query(
+          collection(db, 'referrals'),
+          where('referrerUid', '==', myUid),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          limit(safePageSize)
+        );
+    const snap = await getDocs(indexedQ);
+    const records = snap.docs.map((d) => mapReferralDoc(d, myUid));
+    return {
+      records,
+      lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+      hasMore: snap.docs.length === safePageSize,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (!cursor && (code === 'failed-precondition' || msg.includes('index'))) {
+      try {
+        const fallbackSnap = await getDocs(
+          query(collection(db, 'referrals'), where('referrerUid', '==', myUid), limit(safePageSize))
+        );
+        return {
+          records: fallbackSnap.docs.map((d) => mapReferralDoc(d, myUid)),
+          lastDoc: fallbackSnap.docs.length > 0 ? fallbackSnap.docs[fallbackSnap.docs.length - 1] : null,
+          hasMore: false,
+        };
+      } catch (fallbackErr) {
+        console.warn('Referral fallback fetch notice:', fallbackErr);
+      }
+    } else {
+      console.warn('Referral fetch notice:', err);
+    }
+    return { records: [], lastDoc: null, hasMore: false };
   }
 }
 
@@ -234,26 +335,12 @@ export function subscribeMyReferrals(
   const q = query(
     collection(db, 'referrals'),
     where('referrerUid', '==', myUid),
-    limit(50)
+    limit(25)
   );
   return onSnapshot(
     q,
     (snap) => {
-      const list: ReferralRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          referredUid: String(data.referredUid ?? d.id),
-          referredName: String(data.referredName ?? 'Manager'),
-          referredClub: String(data.referredClub ?? 'Club'),
-          referrerUid: String(data.referrerUid ?? myUid),
-          referrerCode: String(data.referrerCode ?? ''),
-          matchesWon: Number(data.matchesWon ?? 0),
-          campusLevelSum: Number(data.campusLevelSum ?? 0),
-          clubOvr: Number(data.clubOvr ?? 70),
-          topFourFinished: Boolean(data.topFourFinished),
-        };
-      });
-      onChange(list);
+      onChange(snap.docs.map((d) => mapReferralDoc(d, myUid)));
     },
     (err) => {
       console.warn('Referral subscription notice:', err);

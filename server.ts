@@ -372,6 +372,7 @@ app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   next();
 });
 app.use(express.json({ limit: '64kb' }));
@@ -432,12 +433,19 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
   res.sendFile(filePath);
 });
 
-// Always serve real Service Worker JavaScript at /sw.js (never HTML fallback)
+// Always serve real Service Worker JavaScript at /sw.js (never HTML fallback, and never stale prod Workbox SW in dev mode)
 app.get('/sw.js', (_req, res) => {
-  const candidates = [
-    path.resolve(process.cwd(), 'dist', 'sw.js'),
-    path.resolve(process.cwd(), 'public', 'sw.js'),
-  ];
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const hasDistBuild = fs.existsSync(path.join(distDir, 'index.html'));
+  const isDevMode =
+    process.env.VITE_DEV_SERVER === 'true' ||
+    (process.env.NODE_ENV !== 'production' && !process.env.K_SERVICE && !hasDistBuild);
+  const candidates = isDevMode
+    ? [path.resolve(process.cwd(), 'public', 'sw.js')]
+    : [
+        path.resolve(process.cwd(), 'dist', 'sw.js'),
+        path.resolve(process.cwd(), 'public', 'sw.js'),
+      ];
   const filePath = candidates.find((p) => fs.existsSync(p));
   if (!filePath) {
     res.status(404).type('text/plain').send('Service worker not found.');

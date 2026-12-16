@@ -24,6 +24,13 @@ service cloud.firestore {
       return code is string && code.size() >= 6 && code.size() <= 20 && code.matches('^[A-Z0-9]+$');
     }
 
+    function isCanonicalPairId(pairId, uidA, uidB) {
+      return uidA != uidB && (
+        (uidA < uidB && pairId == uidA + '_' + uidB) ||
+        (uidB < uidA && pairId == uidB + '_' + uidA)
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -116,7 +123,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['participantA', 'participantB', 'participantAName', 'participantBName', 'lastMessageText', 'lastSenderUid', 'createdAt', 'updatedAt'])
         && data.participantA is string && isValidId(data.participantA)
         && data.participantB is string && isValidId(data.participantB)
-        && data.participantA != data.participantB
+        && data.participantA < data.participantB
         && data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 80
         && data.participantBName is string && data.participantBName.size() >= 1 && data.participantBName.size() <= 80
         && data.lastMessageText is string && data.lastMessageText.size() <= 500
@@ -336,8 +343,15 @@ service cloud.firestore {
       return chatDoc.data.participantA == request.auth.uid || chatDoc.data.participantB == request.auth.uid;
     }
 
-    function isAcceptedFriendshipMatch(chatId, uidA, uidB) {
-      let fr = get(/databases/$(database)/documents/friendRequests/$(chatId)).data;
+    function isChatParticipantAfter(chatId) {
+      let chatDoc = getAfter(/databases/$(database)/documents/chats/$(chatId));
+      return (chatDoc.data.participantA == request.auth.uid || chatDoc.data.participantB == request.auth.uid)
+        && chatDoc.data.lastSenderUid == request.auth.uid
+        && chatDoc.data.updatedAt == request.time;
+    }
+
+    function isAcceptedFriendshipMatchAfter(chatId, uidA, uidB) {
+      let fr = getAfter(/databases/$(database)/documents/friendRequests/$(chatId)).data;
       return fr.status == 'accepted' && (
         (fr.fromUid == uidA && fr.toUid == uidB) ||
         (fr.fromUid == uidB && fr.toUid == uidA)
@@ -411,14 +425,16 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(userId);
     }
 
-    // === 3. Direct Friend Code Lookup Registry (No Blanket List) ===
+    // === 3. Direct Friend Code Lookup Registry (Owner-Bound, No Blanket List) ===
     match /friendCodes/{code} {
       allow get: if isSignedIn() && isValidFriendCode(code);
       allow list: if false;
       allow create: if isSignedIn()
         && isValidFriendCode(code)
         && isValidFriendCodeIndex(incoming())
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendCode == code;
       allow update: if isSignedIn()
         && isValidFriendCode(code)
         && isValidFriendCodeIndex(incoming())
@@ -429,7 +445,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidFriendCode(code) && existing().uid == request.auth.uid;
     }
 
-    // === 4. Friend Requests & Active Friendships ===
+    // === 4. Friend Requests & Active Friendships (Canonical Pair ID Enforced) ===
     match /friendRequests/{requestId} {
       allow get: if isSignedIn()
         && isValidId(requestId)
@@ -440,6 +456,7 @@ service cloud.firestore {
         && isValidId(requestId)
         && isValidFriendRequest(incoming())
         && incoming().fromUid == request.auth.uid
+        && isCanonicalPairId(requestId, incoming().fromUid, incoming().toUid)
         && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -465,7 +482,7 @@ service cloud.firestore {
         && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
     }
 
-    // === 5. Direct Friend-to-Friend Chat Rooms & Messages (Master Gate + Block Guard) ===
+    // === 5. Direct Friend-to-Friend Chat Rooms & Messages (Master Gate + Atomicity + Block Guard) ===
     match /chats/{chatId} {
       allow get: if isSignedIn()
         && isValidId(chatId)
@@ -475,12 +492,13 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(chatId)
         && isValidChatRoom(incoming())
+        && isCanonicalPairId(chatId, incoming().participantA, incoming().participantB)
         && (incoming().participantA == request.auth.uid || incoming().participantB == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && !isPairBlocked(chatId)
-        && exists(/databases/$(database)/documents/friendRequests/$(chatId))
-        && isAcceptedFriendshipMatch(chatId, incoming().participantA, incoming().participantB);
+        && existsAfter(/databases/$(database)/documents/friendRequests/$(chatId))
+        && isAcceptedFriendshipMatchAfter(chatId, incoming().participantA, incoming().participantB);
       allow update: if isSignedIn()
         && isValidId(chatId)
         && isValidChatRoom(incoming())
@@ -504,14 +522,15 @@ service cloud.firestore {
           && isValidId(messageId)
           && isValidChatMessage(incoming())
           && incoming().createdAt == request.time
-          && isChatParticipant(chatId)
+          && existsAfter(/databases/$(database)/documents/chats/$(chatId))
+          && isChatParticipantAfter(chatId)
           && !isPairBlocked(chatId)
           && !isUserChatSuspended(request.auth.uid);
         allow update, delete: if false;
       }
     }
 
-    // === 6. AI-Triaged Support Tickets (Shared with devilz4thewin@gmail.com) ===
+    // === 6. Support Tickets (Owner & Verified Admin Only) ===
     match /supportTickets/{ticketId} {
       allow get: if isSignedIn()
         && isValidId(ticketId)
@@ -577,7 +596,7 @@ service cloud.firestore {
           && incoming().divisionId == divisionId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/onlineDivisions/$(divisionId));
+          && existsAfter(/databases/$(database)/documents/onlineDivisions/$(divisionId));
         allow update: if isOwner(userId)
           && isValidId(divisionId)
           && isValidId(userId)
@@ -592,7 +611,7 @@ service cloud.firestore {
             'formation', 'clubOvr', 'played', 'won', 'drawn', 'lost',
             'goalsFor', 'goalsAgainst', 'points', 'regionId', 'updatedAt'
           ]);
-        allow delete: if false;
+        allow delete: if isOwner(userId) && isValidId(divisionId) && isValidId(userId);
       }
 
       match /matches/{matchId} {
@@ -609,7 +628,7 @@ service cloud.firestore {
       }
     }
 
-    // === 8. Verified Purchase Receipts (Owner & Admin Only, Immutable) ===
+    // === 8. Verified Purchase Receipts (Owner & Verified Admin Only, Immutable) ===
     match /purchaseReceipts/{receiptId} {
       allow get: if isSignedIn()
         && isValidId(receiptId)
@@ -624,7 +643,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // === 9. Daily Rewarded Ad Completion Logs (Owner & Admin Only, Immutable) ===
+    // === 9. Daily Rewarded Ad Completion Logs (Owner & Verified Admin Only, Immutable) ===
     match /adRewardLogs/{logId} {
       allow get: if isSignedIn()
         && isValidId(logId)
@@ -639,7 +658,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // === 10. Bidirectional User Blocks (Zero Communication Guard) ===
+    // === 10. Bidirectional User Blocks (Canonical Pair ID Enforced) ===
     match /userBlocks/{pairId} {
       allow get: if isSignedIn()
         && isValidId(pairId)
@@ -650,6 +669,7 @@ service cloud.firestore {
         && isValidId(pairId)
         && isValidUserBlock(incoming())
         && incoming().pairId == pairId
+        && isCanonicalPairId(pairId, incoming().blockerUid, incoming().blockedUid)
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isSignedIn()
@@ -772,7 +792,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'referredName', 'referredClub', 'matchesWon', 'campusLevelSum', 'clubOvr', 'topFourFinished', 'updatedAt'
         ]);
-      allow delete: if false;
+      allow delete: if isOwner(referredUid) && isValidId(referredUid);
     }
 
     // === 14. Safety Reports & Automated Illegal-Content Audit Log ===

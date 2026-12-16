@@ -22,20 +22,25 @@ import {
   X,
 } from 'lucide-react';
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   db,
@@ -196,10 +201,15 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
   const [outgoingAll, setOutgoingAll] = useState<FriendRequestDoc[]>([]);
   const [blocks, setBlocks] = useState<UserBlockDoc[]>([]);
   const [activeFriendUid, setActiveFriendUid] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
+  const [liveMessages, setLiveMessages] = useState<ChatMessageDoc[]>([]);
+  const [olderMessages, setOlderMessages] = useState<ChatMessageDoc[]>([]);
+  const [oldestCursor, setOldestCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const hasOlderSeedRef = useRef(false);
 
   const isLockedGuest = isGuestMode || !account;
 
@@ -249,19 +259,38 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     }
   };
 
-  // Subscribe to blocks (ONLY when signed in as registered user)
+  // Load blocks once on sign-in, and hold a live listener ONLY while the drawer is open
   useEffect(() => {
     if (isLockedGuest || !account) {
       setBlocks([]);
       return;
     }
-    const q = query(
+    let active = true;
+    const baseQ = query(
       collection(db, 'userBlocks'),
       where('blockerUid', '==', account.uid),
-      limit(50)
+      limit(30)
     );
+
+    if (!open) {
+      void getDocs(baseQ)
+        .then((snap) => {
+          if (!active) return;
+          const list: UserBlockDoc[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserBlockDoc, 'id'>),
+          }));
+          setBlocks(list);
+          onBlockedUidsChange?.(new Set(list.map((b) => b.blockedUid)));
+        })
+        .catch((err) => console.warn('Initial block list fetch notice:', err));
+      return () => {
+        active = false;
+      };
+    }
+
     const unsub = onSnapshot(
-      q,
+      baseQ,
       (snap) => {
         const list: UserBlockDoc[] = snap.docs.map((d) => ({
           id: d.id,
@@ -272,27 +301,48 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
       },
       (err) => console.error('Block list error:', err)
     );
-    return () => unsub();
-  }, [account?.uid, isLockedGuest, onBlockedUidsChange]);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [open, account?.uid, isLockedGuest, onBlockedUidsChange]);
 
   const blockedSet = useMemo(() => new Set(blocks.map((b) => b.blockedUid)), [blocks]);
 
-  // Subscribe to all incoming & outgoing friendRequests (covers pending requests AND accepted friendships)
+  // One-time incoming badge check when closed; live incoming & outgoing listeners ONLY while drawer is open
   useEffect(() => {
     if (isLockedGuest || !account) {
       setIncomingAll([]);
       setOutgoingAll([]);
       return;
     }
+    let active = true;
     const qIn = query(
       collection(db, 'friendRequests'),
       where('toUid', '==', account.uid),
-      limit(60)
+      limit(40)
     );
+
+    if (!open) {
+      void getDocs(qIn)
+        .then((snap) => {
+          if (!active) return;
+          const list: FriendRequestDoc[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<FriendRequestDoc, 'id'>),
+          }));
+          setIncomingAll(list);
+        })
+        .catch((err) => console.warn('Initial incoming requests fetch notice:', err));
+      return () => {
+        active = false;
+      };
+    }
+
     const qOut = query(
       collection(db, 'friendRequests'),
       where('fromUid', '==', account.uid),
-      limit(60)
+      limit(40)
     );
 
     const unsubIn = onSnapshot(
@@ -320,10 +370,11 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     );
 
     return () => {
+      active = false;
       unsubIn();
       unsubOut();
     };
-  }, [account?.uid, isLockedGuest]);
+  }, [open, account?.uid, isLockedGuest]);
 
   const visibleIncoming = useMemo(
     () =>
@@ -390,43 +441,147 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
   const activeChatId =
     account && activeFriend ? makePairId(account.uid, activeFriend.peerUid) : null;
 
-  // Subscribe to real-time AES-256-GCM encrypted chat messages for the selected friend
+  const messages = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: ChatMessageDoc[] = [];
+    for (const m of [...olderMessages, ...liveMessages]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push(m);
+    }
+    return combined;
+  }, [olderMessages, liveMessages]);
+
+  // Subscribe to the latest 25 AES-256-GCM encrypted chat messages (tail query) + cursor pagination for older history
   useEffect(() => {
     if (!open || !activeChatId || !activeFriend || !account || isLockedGuest) {
-      setMessages([]);
+      setLiveMessages([]);
+      setOlderMessages([]);
+      setOldestCursor(null);
+      setHasOlderMessages(false);
+      hasOlderSeedRef.current = false;
       return;
     }
     let active = true;
-    const q = query(
-      collection(db, 'chats', activeChatId, 'messages'),
-      orderBy('createdAt', 'asc'),
-      limit(80)
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rawDocs: ChatMessageDoc[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ChatMessageDoc, 'id'>),
-        }));
-        void Promise.all(
-          rawDocs.map(async (msg) => ({
-            ...msg,
-            text: await decryptChatMessage(activeChatId, account.uid, activeFriend.peerUid, msg.text),
-          }))
-        ).then((decryptedList) => {
-          if (!active) return;
-          setMessages(decryptedList);
-          setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
-        });
-      },
-      (err) => console.error('Chat listener error:', err)
-    );
+    let unsub: (() => void) | null = null;
+    setOlderMessages([]);
+    setOldestCursor(null);
+    setHasOlderMessages(false);
+    hasOlderSeedRef.current = false;
+
+    const PAGE_SIZE = 25;
+
+    const attach = (withDocIdTieBreaker: boolean) => {
+      if (!active) return;
+      const q = withDocIdTieBreaker
+        ? query(
+            collection(db, 'chats', activeChatId, 'messages'),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
+            limit(PAGE_SIZE)
+          )
+        : query(
+            collection(db, 'chats', activeChatId, 'messages'),
+            orderBy('createdAt', 'desc'),
+            limit(PAGE_SIZE)
+          );
+
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const rawDesc: ChatMessageDoc[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ChatMessageDoc, 'id'>),
+          }));
+          void Promise.all(
+            rawDesc.map(async (msg) => ({
+              ...msg,
+              text: await decryptChatMessage(activeChatId, account.uid, activeFriend.peerUid, msg.text),
+            }))
+          ).then((decryptedDesc) => {
+            if (!active) return;
+            const chronological = [...decryptedDesc].reverse();
+            setLiveMessages(chronological);
+            if (!hasOlderSeedRef.current) {
+              setOldestCursor(snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null);
+              setHasOlderMessages(snap.docs.length === PAGE_SIZE);
+            }
+            setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+          });
+        },
+        (err) => {
+          if (withDocIdTieBreaker && (err.code === 'failed-precondition' || err.message.includes('index'))) {
+            unsub?.();
+            attach(false);
+            return;
+          }
+          console.error('Chat listener error:', err);
+        }
+      );
+    };
+
+    attach(true);
+
     return () => {
       active = false;
-      unsub();
+      unsub?.();
     };
   }, [open, activeChatId, activeFriend, account?.uid, isLockedGuest]);
+
+  const handleLoadOlderMessages = async () => {
+    if (!activeChatId || !activeFriend || !account || !oldestCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    const PAGE_SIZE = 25;
+    try {
+      let snap;
+      try {
+        snap = await getDocs(
+          query(
+            collection(db, 'chats', activeChatId, 'messages'),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
+            startAfter(oldestCursor),
+            limit(PAGE_SIZE)
+          )
+        );
+      } catch (idxErr: unknown) {
+        const msg = idxErr instanceof Error ? idxErr.message : String(idxErr);
+        const code = typeof idxErr === 'object' && idxErr && 'code' in idxErr ? String((idxErr as { code?: unknown }).code) : '';
+        if (code === 'failed-precondition' || msg.includes('index')) {
+          snap = await getDocs(
+            query(
+              collection(db, 'chats', activeChatId, 'messages'),
+              orderBy('createdAt', 'desc'),
+              startAfter(oldestCursor),
+              limit(PAGE_SIZE)
+            )
+          );
+        } else {
+          throw idxErr;
+        }
+      }
+
+      const rawDesc: ChatMessageDoc[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ChatMessageDoc, 'id'>),
+      }));
+      const decryptedDesc = await Promise.all(
+        rawDesc.map(async (msg) => ({
+          ...msg,
+          text: await decryptChatMessage(activeChatId, account.uid, activeFriend.peerUid, msg.text),
+        }))
+      );
+      const olderChronological = [...decryptedDesc].reverse();
+      hasOlderSeedRef.current = true;
+      setOlderMessages((prev) => [...olderChronological, ...prev]);
+      setOldestCursor(snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null);
+      setHasOlderMessages(snap.docs.length === PAGE_SIZE);
+    } catch (err) {
+      console.error('Load older messages error:', err);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const handleCopyText = async (value: string, type: 'code' | 'link') => {
     try {
@@ -539,13 +694,6 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     setBusy(true);
     try {
       const pairId = makePairId(req.fromUid, account.uid);
-      await updateDoc(doc(db, 'friendRequests', req.id), {
-        status: 'accepted',
-        toName: account.displayName.slice(0, 75),
-        toClub: currentClubName.slice(0, 75),
-        updatedAt: serverTimestamp(),
-      });
-
       const isFromSmaller = req.fromUid < account.uid;
       const participantA = isFromSmaller ? req.fromUid : account.uid;
       const participantB = isFromSmaller ? account.uid : req.fromUid;
@@ -553,9 +701,18 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
       const participantBName = (isFromSmaller ? account.displayName : req.fromName).slice(0, 75);
 
       const chatRef = doc(db, 'chats', pairId);
-      const existingChat = await getDoc(chatRef);
-      if (!existingChat.exists()) {
-        await setDoc(chatRef, {
+      const existingChat = await getDoc(chatRef).catch(() => null);
+
+      // Atomically accept friendship AND initialize chat room (if missing) in one writeBatch
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'friendRequests', req.id), {
+        status: 'accepted',
+        toName: account.displayName.slice(0, 75),
+        toClub: currentClubName.slice(0, 75),
+        updatedAt: serverTimestamp(),
+      });
+      if (!existingChat?.exists()) {
+        batch.set(chatRef, {
           participantA,
           participantB,
           participantAName,
@@ -566,6 +723,7 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
           updatedAt: serverTimestamp(),
         });
       }
+      await batch.commit();
       setStatusMsg({ type: 'ok', text: `${req.fromName} added to your friends!` });
     } catch (err) {
       console.error('Accept request error:', err);
@@ -613,16 +771,24 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
     setBusy(true);
     try {
       const pairId = makePairId(account.uid, targetUid);
-      await setDoc(doc(db, 'userBlocks', pairId), {
+      const targetFriendId = friendshipId || pairId;
+      const frRef = doc(db, 'friendRequests', targetFriendId);
+      const frSnap = await getDoc(frRef).catch(() => null);
+
+      // Atomically create block AND delete existing friendship/request in one writeBatch
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'userBlocks', pairId), {
         pairId,
         blockerUid: account.uid,
         blockedUid: targetUid,
         blockedName: targetName.slice(0, 75),
         createdAt: serverTimestamp(),
       });
-      if (friendshipId) {
-        await deleteDoc(doc(db, 'friendRequests', friendshipId)).catch(() => {});
+      if (frSnap?.exists()) {
+        batch.delete(frRef);
       }
+      await batch.commit();
+
       if (activeFriendUid === targetUid) {
         setActiveFriendUid(null);
         setTab('friends');
@@ -758,10 +924,14 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
       );
 
       const chatRef = doc(db, 'chats', activeChatId);
-      const chatSnap = await getDoc(chatRef);
-      if (!chatSnap.exists()) {
+      const chatSnap = await getDoc(chatRef).catch(() => null);
+      const msgRef = doc(collection(db, 'chats', activeChatId, 'messages'));
+
+      // Atomically update/create chat metadata AND append encrypted message in one writeBatch
+      const batch = writeBatch(db);
+      if (!chatSnap?.exists()) {
         const isMeSmaller = account.uid < activeFriend.peerUid;
-        await setDoc(chatRef, {
+        batch.set(chatRef, {
           participantA: isMeSmaller ? account.uid : activeFriend.peerUid,
           participantB: isMeSmaller ? activeFriend.peerUid : account.uid,
           participantAName: (isMeSmaller ? account.displayName : activeFriend.peerName).slice(0, 75),
@@ -772,19 +942,21 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
           updatedAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(chatRef, {
+        batch.update(chatRef, {
           lastMessageText: '[Encrypted message]',
           lastSenderUid: account.uid,
           updatedAt: serverTimestamp(),
         });
       }
 
-      await addDoc(collection(db, 'chats', activeChatId, 'messages'), {
+      batch.set(msgRef, {
         senderUid: account.uid,
         senderName: account.displayName.slice(0, 75),
         text: encryptedPayload,
         createdAt: serverTimestamp(),
       });
+
+      await batch.commit();
     } catch (err) {
       console.error('Send chat message error:', err);
       setStatusMsg({
@@ -1799,6 +1971,18 @@ export const FriendsChatDrawer: React.FC<FriendsChatDrawerProps> = ({
                     AES-256 Encrypted Chat · Friendly football banter welcome! Sexual services, drugs,
                     and illegal offers are strictly blocked &amp; lead to account deletion.
                   </div>
+                  {hasOlderMessages && (
+                    <div className="flex justify-center pb-1">
+                      <button
+                        type="button"
+                        disabled={loadingOlder}
+                        onClick={() => void handleLoadOlderMessages()}
+                        className="px-3 py-1 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-[11px] font-mono text-slate-300 disabled:opacity-50 transition-colors"
+                      >
+                        {loadingOlder ? 'Loading older messages...' : 'Load Older Messages'}
+                      </button>
+                    </div>
+                  )}
                   {messages.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-8">
                       Start a conversation with {activeFriend.peerName}.

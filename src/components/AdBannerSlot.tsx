@@ -56,16 +56,21 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
     placementId = 'club-legacy-web-right-rail',
     slotId,
     variant = 'right-rail',
-    webOnly = true,
+    webOnly = false,
   }) => {
-    const [isWebSession, setIsWebSession] = useState<boolean>(() =>
-      webOnly ? isWebsiteBrowserRuntime() : true
-    );
+    const [isWebSession, setIsWebSession] = useState<boolean>(() => {
+      if (typeof window !== 'undefined' && window.AndroidAdMob) return false;
+      return webOnly ? isWebsiteBrowserRuntime() : true;
+    });
     const resolvedSlot = (slotId || GOOGLE_ADSENSE_BANNER_SLOT || '').trim();
     const insRef = useRef<HTMLModElement | null>(null);
     const [adFilled, setAdFilled] = useState(false);
 
     useEffect(() => {
+      if (typeof window !== 'undefined' && window.AndroidAdMob) {
+        setIsWebSession(false);
+        return;
+      }
       if (!webOnly) {
         setIsWebSession(true);
         return;
@@ -82,7 +87,8 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
     useEffect(() => {
       if (!isWebSession) return;
       const insEl = insRef.current;
-      if (!insEl || !resolvedSlot) return;
+      if (!insEl) return;
+      if (variant !== 'right-rail' && !resolvedSlot) return;
 
       let cancelled = false;
       let retryTimer: number | null = null;
@@ -124,7 +130,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
         if (retryTimer !== null) window.clearTimeout(retryTimer);
         if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
       };
-    }, [isWebSession, placementId, resolvedSlot]);
+    }, [isWebSession, placementId, resolvedSlot, variant]);
 
     if (!isWebSession) {
       return null;

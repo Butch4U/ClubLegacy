@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -61,10 +61,10 @@ import { generateRandomFunnyManagerName } from './utils/funnyManagerNames';
 import {
   capturePendingReferralCode,
   clearPendingReferralCode,
+  fetchMyReferrals,
   REFERRAL_WELCOME_BONUS,
   redeemReferralCode,
   ReferralRecord,
-  subscribeMyReferrals,
   syncMyReferralProgress,
 } from './services/referrals';
 import type { OnboardingSubmission } from './data/clubGenerator';
@@ -765,52 +765,8 @@ export default function App() {
       setIsBrowserFullscreen(Boolean(document.fullscreenElement));
     };
     document.addEventListener('fullscreenchange', syncFullscreen);
-
-    // Gently enter full screen on the first user gesture when opened directly in a top-level browser tab
-    let autoRequested = false;
-    const handleFirstGestureFullscreen = () => {
-      if (autoRequested) return;
-      autoRequested = true;
-      window.removeEventListener('pointerdown', handleFirstGestureFullscreen);
-      try {
-        const isTopWindow = window.self === window.top;
-        const alreadyInstalledFullscreen =
-          window.matchMedia('(display-mode: fullscreen)').matches ||
-          window.matchMedia('(display-mode: standalone)').matches;
-        if (
-          isTopWindow &&
-          !alreadyInstalledFullscreen &&
-          !document.fullscreenElement &&
-          document.documentElement.requestFullscreen
-        ) {
-          void document.documentElement
-            .requestFullscreen()
-            .then(() => {
-              const orientation = screen.orientation as ScreenOrientation & {
-                lock?: (orientation: string) => Promise<void>;
-              };
-              if (orientation?.lock) {
-                return orientation.lock('landscape').catch(() => {});
-              }
-            })
-            .catch(() => {});
-        } else {
-          const orientation = screen.orientation as ScreenOrientation & {
-            lock?: (orientation: string) => Promise<void>;
-          };
-          if (orientation?.lock) {
-            void orientation.lock('landscape').catch(() => {});
-          }
-        }
-      } catch {
-        // Ignore cross-origin iframe or browser fullscreen restrictions
-      }
-    };
-    window.addEventListener('pointerdown', handleFirstGestureFullscreen, { passive: true });
-
     return () => {
       document.removeEventListener('fullscreenchange', syncFullscreen);
-      window.removeEventListener('pointerdown', handleFirstGestureFullscreen);
     };
   }, []);
 
@@ -1017,9 +973,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncKey]);
 
-  // Subscribe to live Local League, Champions League & National Cup Firestore divisions
+  // Scope live Local League, Champions League & National Cup division listeners to active competition/overview tabs
+  const shouldListenOnlineDivisions = activeTab === 'overview' || activeTab === 'competitions';
+
   useEffect(() => {
-    if (!firebaseUser || !onlineDivisionMeta || onlineSyncStatus !== 'synced') return;
+    if (!firebaseUser || !onlineDivisionMeta || onlineSyncStatus !== 'synced' || !shouldListenOnlineDivisions) {
+      return;
+    }
     const unsubs: Array<() => void> = [];
     unsubs.push(
       subscribeToOnlineDivision(
@@ -1050,7 +1010,14 @@ export default function App() {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [firebaseUser, onlineDivisionMeta, onlineChampionsMeta, onlineCupMeta, onlineSyncStatus]);
+  }, [
+    firebaseUser,
+    onlineDivisionMeta,
+    onlineChampionsMeta,
+    onlineCupMeta,
+    onlineSyncStatus,
+    shouldListenOnlineDivisions,
+  ]);
 
   // Merge real online managers & live Firestore match results into Champions League & National Cup brackets
   useEffect(() => {
@@ -1085,17 +1052,23 @@ export default function App() {
     onlineCupMatches,
   ]);
 
-  // Subscribe to real-time user-only transfer auctions in Firestore
+  // Scope real-time transfer auction listener to Transfers tab or active user bid/listing involvement
+  const hasActiveAuctionParticipation = Boolean(
+    career?.transferMarket?.some((lot) => lot.isUserListing || lot.userHasBid)
+  );
+  const shouldListenTransferAuctions = activeTab === 'transfers' || hasActiveAuctionParticipation;
+
   useEffect(() => {
     if (!firebaseUser) {
       setSharedAuctions([]);
       return;
     }
+    if (!shouldListenTransferAuctions) return;
     const unsub = subscribeOpenTransferAuctions((docs) => {
       setSharedAuctions(docs);
     });
     return unsub;
-  }, [firebaseUser]);
+  }, [firebaseUser, shouldListenTransferAuctions]);
 
   const updateCareer = useCallback(
     (updater: (prev: CareerState) => CareerState) => {
@@ -1882,16 +1855,20 @@ export default function App() {
     updateCareer((c) => applyAchievementChecks(c));
   }, [career?.id, career?.achievements.length, updateCareer]);
 
-  // Subscribe to invited friends' milestone progress (registered accounts only)
+  // Fetch invited friends' milestone progress on sign-in and whenever the Friends/Invite drawer opens
   useEffect(() => {
     if (!syncedAccount || guestMode) {
       setReferrals([]);
       return;
     }
-    return subscribeMyReferrals(syncedAccount.uid, (list) => {
-      setReferrals(list);
+    let active = true;
+    void fetchMyReferrals(syncedAccount.uid, 25).then(({ records }) => {
+      if (active) setReferrals(records);
     });
-  }, [syncedAccount?.uid, guestMode]);
+    return () => {
+      active = false;
+    };
+  }, [syncedAccount?.uid, guestMode, friendsOpen]);
 
   // Sync invited-friend stats into career achievements so Social Achievements unlock automatically
   useEffect(() => {
@@ -2961,18 +2938,22 @@ export default function App() {
     if (!firebaseUser || !targetUid || targetUid === firebaseUser.uid) return;
     const pairId = makePairId(firebaseUser.uid, targetUid);
     try {
-      await setDoc(doc(db, 'userBlocks', pairId), {
+      const frRef = doc(db, 'friendRequests', pairId);
+      const frSnap = await getDoc(frRef).catch(() => null);
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'userBlocks', pairId), {
         pairId,
         blockerUid: firebaseUser.uid,
         blockedUid: targetUid,
         blockedName: targetName.slice(0, 40),
         createdAt: serverTimestamp(),
       });
-      try {
-        await deleteDoc(doc(db, 'friendRequests', pairId));
-      } catch {
-        // No existing friend request to clean up
+      if (frSnap?.exists()) {
+        batch.delete(frRef);
       }
+      await batch.commit();
+
       setBlockedUids((prev) => {
         const next = new Set(prev);
         next.add(targetUid);
@@ -6082,6 +6063,11 @@ export default function App() {
         <div className="landscape-scroll-area flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           <AuthScreen
             onProviderSelected={setLoginProviderTag}
+            onAuthSuccess={(user) => {
+              setFirebaseUser(user);
+              setGuestMode(false);
+              setAuthReady(true);
+            }}
             onGuestMode={() => setGuestMode(true)}
             pendingReferralCode={pendingRefCode}
             isFullscreen={isBrowserFullscreen}
@@ -6928,8 +6914,8 @@ export default function App() {
           </main>
         </div>
 
-        {/* Website-only compact right-side Google AdSense rail (automatically hidden in Android / installed app) */}
-        <AdBannerSlot placementId="club-legacy-web-right-rail" variant="right-rail" webOnly />
+        {/* Persistent compact right-side Google AdSense rail running alongside the game */}
+        <AdBannerSlot placementId="club-legacy-web-right-rail" variant="right-rail" />
       </div>
 
       {/* Conditionally Mounted Lazy Modals (zero overhead when closed) */}

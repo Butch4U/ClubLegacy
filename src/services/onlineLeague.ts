@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  documentId,
   getDoc,
   limit,
   onSnapshot,
@@ -10,8 +11,8 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
-  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { autoPickLineup, generatePlayer, getClubAverageRating, uid } from '../data/clubGenerator';
@@ -221,6 +222,9 @@ export function computeOnlineCupMeta(
   };
 }
 
+const knownExistingDivisions = new Set<string>();
+const lastDivisionSyncFingerprint = new Map<string, string>();
+
 async function syncClubToResolvedDivisionMeta(
   user: User,
   club: Club,
@@ -237,14 +241,65 @@ async function syncClubToResolvedDivisionMeta(
   }
 ): Promise<OnlineDivisionMeta> {
   const clubOvr = Math.max(40, Math.min(100, Math.round(getClubAverageRating(club))));
+  const playedVal = Math.max(0, Math.min(40, Math.round(statsOverride ? statsOverride.played : club.played || 0)));
+  const wonVal = Math.max(0, Math.min(40, Math.round(statsOverride ? statsOverride.won : club.won || 0)));
+  const drawnVal = Math.max(0, Math.min(40, Math.round(statsOverride ? statsOverride.drawn : club.drawn || 0)));
+  const lostVal = Math.max(0, Math.min(40, Math.round(statsOverride ? statsOverride.lost : club.lost || 0)));
+  const gfVal = Math.max(0, Math.min(300, Math.round(statsOverride ? statsOverride.goalsFor : club.goalsFor || 0)));
+  const gaVal = Math.max(0, Math.min(300, Math.round(statsOverride ? statsOverride.goalsAgainst : club.goalsAgainst || 0)));
+  const ptsVal = Math.max(0, Math.min(120, Math.round(statsOverride ? statsOverride.points : club.points || 0)));
+
+  const safeManagerName = (managerName || user.displayName || 'Manager').slice(0, 80);
+  const safeClubName = (club.name || 'Club Legacy FC').slice(0, 80);
+  const safeShortName = sanitizeShortName(club.shortName, club.name);
+  const safePrimary = sanitizeColor(club.crest?.primaryColor, '#0088FF');
+  const safeSecondary = sanitizeColor(club.crest?.secondaryColor, '#FF2800');
+  const safeFormation = sanitizeFormation(club.tactics?.formation);
+
+  const cacheKey = `${user.uid}|${meta.divisionId}`;
+  const fingerprint = `${safeManagerName}|${safeClubName}|${safeShortName}|${safePrimary}|${safeSecondary}|${safeFormation}|${clubOvr}|${playedVal}|${wonVal}|${drawnVal}|${lostVal}|${gfVal}|${gaVal}|${ptsVal}|${meta.regionId}`;
+  if (lastDivisionSyncFingerprint.get(cacheKey) === fingerprint) {
+    return meta;
+  }
+
   const divisionRef = doc(db, 'onlineDivisions', meta.divisionId);
   const entryRef = doc(db, 'onlineDivisions', meta.divisionId, 'entries', user.uid);
 
-  // Step 1: Ensure division parent document exists
+  // Read division (skipped if already confirmed in session) and user entry in parallel
+  const [divSnap, entrySnap] = await Promise.all([
+    knownExistingDivisions.has(meta.divisionId) ? Promise.resolve(null) : getDoc(divisionRef),
+    getDoc(entryRef),
+  ]);
+
+  const divisionExists = knownExistingDivisions.has(meta.divisionId) || Boolean(divSnap?.exists());
+  if (divisionExists) {
+    knownExistingDivisions.add(meta.divisionId);
+  }
+
+  const payload = {
+    managerName: safeManagerName,
+    clubName: safeClubName,
+    shortName: safeShortName,
+    primaryColor: safePrimary,
+    secondaryColor: safeSecondary,
+    formation: safeFormation,
+    clubOvr,
+    played: playedVal,
+    won: wonVal,
+    drawn: drawnVal,
+    lost: lostVal,
+    goalsFor: gfVal,
+    goalsAgainst: gaVal,
+    points: ptsVal,
+    regionId: meta.regionId,
+    updatedAt: serverTimestamp(),
+  };
+
+  // Atomically create division (if missing) + create/update user entry in one writeBatch
   try {
-    const divSnap = await getDoc(divisionRef);
-    if (!divSnap.exists()) {
-      await setDoc(divisionRef, {
+    const batch = writeBatch(db);
+    if (!divisionExists) {
+      batch.set(divisionRef, {
         divisionId: meta.divisionId,
         monthKey: meta.monthKey,
         regionId: meta.regionId,
@@ -256,50 +311,19 @@ async function syncClubToResolvedDivisionMeta(
         updatedAt: serverTimestamp(),
       });
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `onlineDivisions/${meta.divisionId}`);
-  }
-
-  // Step 2: Create or update the user's own entry doc (grants membership for live division listeners)
-  const playedVal = statsOverride ? statsOverride.played : club.played || 0;
-  const wonVal = statsOverride ? statsOverride.won : club.won || 0;
-  const drawnVal = statsOverride ? statsOverride.drawn : club.drawn || 0;
-  const lostVal = statsOverride ? statsOverride.lost : club.lost || 0;
-  const gfVal = statsOverride ? statsOverride.goalsFor : club.goalsFor || 0;
-  const gaVal = statsOverride ? statsOverride.goalsAgainst : club.goalsAgainst || 0;
-  const ptsVal = statsOverride ? statsOverride.points : club.points || 0;
-
-  const payload = {
-    managerName: (managerName || user.displayName || 'Manager').slice(0, 80),
-    clubName: (club.name || 'Club Legacy FC').slice(0, 80),
-    shortName: sanitizeShortName(club.shortName, club.name),
-    primaryColor: sanitizeColor(club.crest?.primaryColor, '#0088FF'),
-    secondaryColor: sanitizeColor(club.crest?.secondaryColor, '#FF2800'),
-    formation: sanitizeFormation(club.tactics?.formation),
-    clubOvr,
-    played: Math.max(0, Math.min(40, Math.round(playedVal))),
-    won: Math.max(0, Math.min(40, Math.round(wonVal))),
-    drawn: Math.max(0, Math.min(40, Math.round(drawnVal))),
-    lost: Math.max(0, Math.min(40, Math.round(lostVal))),
-    goalsFor: Math.max(0, Math.min(300, Math.round(gfVal))),
-    goalsAgainst: Math.max(0, Math.min(300, Math.round(gaVal))),
-    points: Math.max(0, Math.min(120, Math.round(ptsVal))),
-    regionId: meta.regionId,
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    const entrySnap = await getDoc(entryRef);
     if (!entrySnap.exists()) {
-      await setDoc(entryRef, {
+      batch.set(entryRef, {
         uid: user.uid,
         divisionId: meta.divisionId,
         ...payload,
         createdAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(entryRef, payload);
+      batch.update(entryRef, payload);
     }
+    await batch.commit();
+    knownExistingDivisions.add(meta.divisionId);
+    lastDivisionSyncFingerprint.set(cacheKey, fingerprint);
   } catch (err) {
     handleFirestoreError(
       err,
@@ -386,94 +410,134 @@ export function subscribeToOnlineDivision(
   onMatches: (matches: OnlineMatchRecord[]) => void,
   onError?: (message: string) => void
 ): () => void {
-  const entriesQ = query(
-    collection(db, 'onlineDivisions', divisionId, 'entries'),
-    where('divisionId', '==', divisionId),
-    limit(12)
-  );
+  let active = true;
+  let unsubEntries: (() => void) | null = null;
+  let unsubMatches: (() => void) | null = null;
 
-  const matchesQ = query(
-    collection(db, 'onlineDivisions', divisionId, 'matches'),
-    where('divisionId', '==', divisionId),
-    orderBy('createdAt', 'desc'),
-    limit(15)
-  );
+  const mapEntriesSnap = (docs: { id: string; data: () => Record<string, unknown> }[]) => {
+    const list: OnlineDivisionEntry[] = docs.map((d) => {
+      const data = d.data();
+      const ts = data.updatedAt instanceof Timestamp ? data.updatedAt.toMillis() : Date.now();
+      return {
+        uid: String(data.uid || d.id),
+        divisionId: String(data.divisionId || divisionId),
+        managerName: String(data.managerName || 'Manager'),
+        clubName: String(data.clubName || 'Online Club'),
+        shortName: String(data.shortName || 'CLB'),
+        primaryColor: String(data.primaryColor || '#0088FF'),
+        secondaryColor: String(data.secondaryColor || '#FF2800'),
+        formation: sanitizeFormation(data.formation as Formation),
+        clubOvr: Number(data.clubOvr || 72),
+        played: Number(data.played || 0),
+        won: Number(data.won || 0),
+        drawn: Number(data.drawn || 0),
+        lost: Number(data.lost || 0),
+        goalsFor: Number(data.goalsFor || 0),
+        goalsAgainst: Number(data.goalsAgainst || 0),
+        points: Number(data.points || 0),
+        regionId: (data.regionId as RegionalZoneId) || 'eu_east',
+        updatedAtMs: ts,
+      };
+    });
 
-  const unsubEntries = onSnapshot(
-    entriesQ,
-    (snap) => {
-      const list: OnlineDivisionEntry[] = snap.docs.map((d) => {
-        const data = d.data();
-        const ts = data.updatedAt instanceof Timestamp ? data.updatedAt.toMillis() : Date.now();
-        return {
-          uid: String(data.uid || d.id),
-          divisionId: String(data.divisionId || divisionId),
-          managerName: String(data.managerName || 'Manager'),
-          clubName: String(data.clubName || 'Online Club'),
-          shortName: String(data.shortName || 'CLB'),
-          primaryColor: String(data.primaryColor || '#0088FF'),
-          secondaryColor: String(data.secondaryColor || '#FF2800'),
-          formation: sanitizeFormation(data.formation as Formation),
-          clubOvr: Number(data.clubOvr || 72),
-          played: Number(data.played || 0),
-          won: Number(data.won || 0),
-          drawn: Number(data.drawn || 0),
-          lost: Number(data.lost || 0),
-          goalsFor: Number(data.goalsFor || 0),
-          goalsAgainst: Number(data.goalsAgainst || 0),
-          points: Number(data.points || 0),
-          regionId: (data.regionId as RegionalZoneId) || 'eu_east',
-          updatedAtMs: ts,
-        };
-      });
+    list.sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
+        b.goalsFor - a.goalsFor ||
+        b.clubOvr - a.clubOvr
+    );
+    onEntries(list);
+  };
 
-      list.sort(
-        (a, b) =>
-          b.points - a.points ||
-          b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
-          b.goalsFor - a.goalsFor ||
-          b.clubOvr - a.clubOvr
-      );
+  const mapMatchesSnap = (docs: { id: string; data: () => Record<string, unknown> }[]) => {
+    const list: OnlineMatchRecord[] = docs.map((d) => {
+      const data = d.data();
+      const ts = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now();
+      return {
+        id: d.id,
+        divisionId: String(data.divisionId || divisionId),
+        recordedByUid: String(data.recordedByUid || ''),
+        homeUid: String(data.homeUid || ''),
+        homeClubName: String(data.homeClubName || 'Home'),
+        awayUid: String(data.awayUid || ''),
+        awayClubName: String(data.awayClubName || 'Away'),
+        homeGoals: Number(data.homeGoals || 0),
+        awayGoals: Number(data.awayGoals || 0),
+        round: Number(data.round || 1),
+        createdAtMs: ts,
+      };
+    });
+    list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    onMatches(list);
+  };
 
-      onEntries(list);
-    },
-    (err) => {
-      onError?.(err.message);
-    }
-  );
+  const attachEntries = (indexed: boolean) => {
+    if (!active) return;
+    const entriesQ = indexed
+      ? query(
+          collection(db, 'onlineDivisions', divisionId, 'entries'),
+          where('divisionId', '==', divisionId),
+          orderBy('points', 'desc'),
+          orderBy(documentId(), 'asc'),
+          limit(12)
+        )
+      : query(
+          collection(db, 'onlineDivisions', divisionId, 'entries'),
+          where('divisionId', '==', divisionId),
+          limit(12)
+        );
+    unsubEntries = onSnapshot(
+      entriesQ,
+      (snap) => mapEntriesSnap(snap.docs),
+      (err) => {
+        if (indexed && (err.code === 'failed-precondition' || err.message.includes('index'))) {
+          unsubEntries?.();
+          attachEntries(false);
+          return;
+        }
+        onError?.(err.message);
+      }
+    );
+  };
 
-  const unsubMatches = onSnapshot(
-    matchesQ,
-    (snap) => {
-      const list: OnlineMatchRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        const ts = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now();
-        return {
-          id: d.id,
-          divisionId: String(data.divisionId || divisionId),
-          recordedByUid: String(data.recordedByUid || ''),
-          homeUid: String(data.homeUid || ''),
-          homeClubName: String(data.homeClubName || 'Home'),
-          awayUid: String(data.awayUid || ''),
-          awayClubName: String(data.awayClubName || 'Away'),
-          homeGoals: Number(data.homeGoals || 0),
-          awayGoals: Number(data.awayGoals || 0),
-          round: Number(data.round || 1),
-          createdAtMs: ts,
-        };
-      });
-      onMatches(list);
-    },
-    (err) => {
-      // Fallback gracefully if composite index is still building or unavailable
-      console.warn('Online division matches listener notice:', err.message);
-      onMatches([]);
-    }
-  );
+  const attachMatches = (indexed: boolean) => {
+    if (!active) return;
+    const matchesQ = indexed
+      ? query(
+          collection(db, 'onlineDivisions', divisionId, 'matches'),
+          where('divisionId', '==', divisionId),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          limit(15)
+        )
+      : query(
+          collection(db, 'onlineDivisions', divisionId, 'matches'),
+          where('divisionId', '==', divisionId),
+          limit(15)
+        );
+    unsubMatches = onSnapshot(
+      matchesQ,
+      (snap) => mapMatchesSnap(snap.docs),
+      (err) => {
+        if (indexed && (err.code === 'failed-precondition' || err.message.includes('index'))) {
+          unsubMatches?.();
+          attachMatches(false);
+          return;
+        }
+        console.warn('Online division matches listener notice:', err.message);
+        onMatches([]);
+      }
+    );
+  };
+
+  attachEntries(true);
+  attachMatches(true);
 
   return () => {
-    unsubEntries();
-    unsubMatches();
+    active = false;
+    unsubEntries?.();
+    unsubMatches?.();
   };
 }
 

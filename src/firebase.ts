@@ -12,18 +12,24 @@ import {
 } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
   limit,
+  orderBy,
   query,
   serverTimestamp,
-  setDoc,
+  startAfter,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
@@ -55,17 +61,27 @@ export const authPersistenceReady: Promise<void> = (async () => {
   }
 })();
 
-export async function completePendingRedirectSignIn(): Promise<{
+let pendingRedirectPromise: Promise<{
+  user: User | null;
+  error: unknown | null;
+}> | null = null;
+
+export function completePendingRedirectSignIn(): Promise<{
   user: User | null;
   error: unknown | null;
 }> {
-  try {
-    await authPersistenceReady;
-    const result = await getRedirectResult(auth);
-    return { user: result?.user ?? null, error: null };
-  } catch (err) {
-    return { user: null, error: err };
+  if (!pendingRedirectPromise) {
+    pendingRedirectPromise = (async () => {
+      try {
+        await authPersistenceReady;
+        const result = await getRedirectResult(auth);
+        return { user: result?.user ?? null, error: null };
+      } catch (err) {
+        return { user: null, error: err };
+      }
+    })();
   }
+  return pendingRedirectPromise;
 }
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
@@ -200,6 +216,13 @@ export async function updateFriendRequestPolicy(
   }
 }
 
+// Module-level deduplication caches to prevent redundant reads/writes across React re-renders
+const adminCheckCache = new Map<string, boolean>();
+const lastSyncedProfileCache = new Map<
+  string,
+  { fingerprint: string; account: SyncedUserAccount }
+>();
+
 export async function ensureUserProfiles(
   user: User,
   provider: LoginProviderTag,
@@ -210,141 +233,188 @@ export async function ensureUserProfiles(
 ): Promise<SyncedUserAccount> {
   const uid = user.uid;
   const preferredClean = (preferredManagerName || '').trim().slice(0, 75);
-  let displayName =
-    preferredClean ||
-    generateRandomFunnyManagerName();
   const safeClubName = ((clubName || 'Free Agent').trim() || 'Free Agent').slice(0, 75);
   const safeLanguage = ((language || 'en').trim() || 'en').slice(0, 12);
   const email = (user.email || '').trim().slice(0, 190);
-  const friendCode = deriveFriendCode(uid);
+  const clampedOvr = Math.max(0, Math.min(120, Math.round(clubOvr)));
+  const syncFingerprint = `${uid}|${provider}|${safeLanguage}|${safeClubName}|${clampedOvr}|${preferredClean}|${user.emailVerified ? 1 : 0}|${email}`;
+
+  const cachedSync = lastSyncedProfileCache.get(uid);
+  if (cachedSync && cachedSync.fingerprint === syncFingerprint) {
+    return cachedSync.account;
+  }
+
+  let displayName = preferredClean || generateRandomFunnyManagerName();
+  const derivedFriendCode = deriveFriendCode(uid);
   const matchesAdminEmail = isAdminEmail(user.email);
   let isAdmin = Boolean(matchesAdminEmail && user.emailVerified);
   const isPendingAdminVerification = Boolean(matchesAdminEmail && !user.emailVerified);
 
-  if (!isAdmin) {
-    try {
-      const adminSnap = await getDoc(doc(db, 'admins', uid));
-      if (adminSnap.exists()) {
-        isAdmin = true;
-      }
-    } catch {
-      // Non-admin or offline; ignore silently
-    }
-  }
-
   const userDocRef = doc(db, 'users', uid);
   const publicDocRef = doc(db, 'publicProfiles', uid);
+  const derivedCodeRef = doc(db, 'friendCodes', derivedFriendCode);
 
-  let existingFriendCode = friendCode;
+  const needAdminLookup = !isAdmin && !adminCheckCache.has(uid);
+  if (!isAdmin && adminCheckCache.has(uid)) {
+    isAdmin = Boolean(adminCheckCache.get(uid));
+  }
+
+  // Parallel single-round-trip reads for user profile, public profile, friend code, and (once per session) admin check
+  const [userSnap, pubSnap, derivedCodeSnap, adminSnap] = await Promise.all([
+    getDoc(userDocRef).catch(() => null),
+    getDoc(publicDocRef).catch(() => null),
+    getDoc(derivedCodeRef).catch(() => null),
+    needAdminLookup ? getDoc(doc(db, 'admins', uid)).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  if (needAdminLookup) {
+    const hasAdminDoc = Boolean(adminSnap && adminSnap.exists());
+    adminCheckCache.set(uid, hasAdminDoc);
+    if (hasAdminDoc) isAdmin = true;
+  }
+
+  let existingFriendCode = derivedFriendCode;
   let existingPolicy: FriendRequestPolicy = 'everyone';
   let moderationStrikes = 0;
   let chatSuspended = false;
 
-  // Strict Data Minimization: store ONLY essential account fields on users/{uid}
-  // Preserve existing custom/funny manager name if no explicit preferredManagerName was passed
-  try {
-    const snap = await getDoc(userDocRef);
-    if (snap.exists()) {
-      const data = snap.data();
-      if (!preferredClean && typeof data.displayName === 'string' && data.displayName.trim().length >= 2) {
-        displayName = data.displayName.trim().slice(0, 75);
-      }
-      if (typeof data.friendCode === 'string' && data.friendCode.length >= 6) {
-        existingFriendCode = data.friendCode;
-      }
-      if (typeof data.moderationStrikes === 'number' && data.moderationStrikes >= 0) {
-        moderationStrikes = data.moderationStrikes;
-      }
-      if (typeof data.chatSuspended === 'boolean') {
-        chatSuspended = data.chatSuspended;
-      }
+  if (userSnap && userSnap.exists()) {
+    const data = userSnap.data();
+    if (!preferredClean && typeof data.displayName === 'string' && data.displayName.trim().length >= 2) {
+      displayName = data.displayName.trim().slice(0, 75);
     }
-
-    // Encrypt minimal private account vault using AES-256-GCM
-    let encryptedVault = '';
-    try {
-      encryptedVault = await encryptUserPrivateData(
-        uid,
-        JSON.stringify({ displayName, language: safeLanguage, provider })
-      );
-    } catch {
-      encryptedVault = '';
+    if (typeof data.friendCode === 'string' && data.friendCode.length >= 6) {
+      existingFriendCode = data.friendCode;
     }
-
-    if (!snap.exists()) {
-      await setDoc(userDocRef, {
-        uid,
-        email,
-        displayName,
-        friendCode,
-        language: safeLanguage,
-        provider,
-        ...(encryptedVault ? { encryptedVault } : {}),
-        moderationStrikes: 0,
-        chatSuspended: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userDocRef, {
-        displayName,
-        language: safeLanguage,
-        email,
-        provider,
-        ...(encryptedVault ? { encryptedVault } : {}),
-        updatedAt: serverTimestamp(),
-      });
+    if (typeof data.moderationStrikes === 'number' && data.moderationStrikes >= 0) {
+      moderationStrikes = data.moderationStrikes;
     }
-  } catch (err) {
-    console.warn(`Profile sync notice (users/${uid}):`, err);
+    if (typeof data.chatSuspended === 'boolean') {
+      chatSuspended = data.chatSuspended;
+    }
   }
 
-  try {
-    const pubSnap = await getDoc(publicDocRef);
-    if (!pubSnap.exists()) {
-      await setDoc(publicDocRef, {
-        uid,
-        displayName,
-        friendCode: existingFriendCode,
-        clubName: safeClubName,
-        clubOvr: Math.max(0, Math.min(120, Math.round(clubOvr))),
-        providerTag: provider,
-        friendRequestPolicy: 'everyone',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      existingPolicy = normalizeFriendPolicy(pubSnap.data().friendRequestPolicy);
-      await updateDoc(publicDocRef, {
-        displayName,
-        clubName: safeClubName,
-        clubOvr: Math.max(0, Math.min(120, Math.round(clubOvr))),
-        providerTag: provider,
-        friendRequestPolicy: existingPolicy,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    console.warn(`Profile sync notice (publicProfiles/${uid}):`, err);
+  if (pubSnap && pubSnap.exists()) {
+    existingPolicy = normalizeFriendPolicy(pubSnap.data().friendRequestPolicy);
   }
 
   const finalCodeRef = doc(db, 'friendCodes', existingFriendCode);
-  try {
-    const codeSnap = await getDoc(finalCodeRef);
-    if (!codeSnap.exists()) {
-      await setDoc(finalCodeRef, {
-        uid,
-        displayName,
-        clubName: safeClubName,
-        createdAt: serverTimestamp(),
-      });
-    } else if (codeSnap.data().uid === uid) {
-      await updateDoc(finalCodeRef, {
-        displayName,
-        clubName: safeClubName,
-      });
+  const codeSnap =
+    existingFriendCode === derivedFriendCode
+      ? derivedCodeSnap
+      : await getDoc(finalCodeRef).catch(() => null);
+
+  // Skip Firestore writes completely if all three documents already match the desired state
+  const userData = userSnap?.exists() ? userSnap.data() : null;
+  const pubData = pubSnap?.exists() ? pubSnap.data() : null;
+  const codeData = codeSnap?.exists() ? codeSnap.data() : null;
+
+  const userNeedsWrite =
+    !userData ||
+    userData.displayName !== displayName ||
+    userData.language !== safeLanguage ||
+    (userData.email || '') !== email ||
+    userData.provider !== provider;
+
+  const pubNeedsWrite =
+    !pubData ||
+    pubData.displayName !== displayName ||
+    pubData.clubName !== safeClubName ||
+    Number(pubData.clubOvr) !== clampedOvr ||
+    pubData.providerTag !== provider ||
+    normalizeFriendPolicy(pubData.friendRequestPolicy) !== existingPolicy;
+
+  const codeNeedsCreate = !codeData;
+  const codeNeedsUpdate =
+    Boolean(codeData) &&
+    codeData?.uid === uid &&
+    (codeData.displayName !== displayName || codeData.clubName !== safeClubName);
+
+  if (userNeedsWrite || pubNeedsWrite || codeNeedsCreate || codeNeedsUpdate) {
+    try {
+      let encryptedVault = '';
+      if (userNeedsWrite) {
+        try {
+          encryptedVault = await encryptUserPrivateData(
+            uid,
+            JSON.stringify({ displayName, language: safeLanguage, provider })
+          );
+        } catch {
+          encryptedVault = '';
+        }
+      }
+
+      const batch = writeBatch(db);
+
+      if (userNeedsWrite) {
+        if (!userData) {
+          batch.set(userDocRef, {
+            uid,
+            email,
+            displayName,
+            friendCode: existingFriendCode,
+            language: safeLanguage,
+            provider,
+            ...(encryptedVault ? { encryptedVault } : {}),
+            moderationStrikes: 0,
+            chatSuspended: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.update(userDocRef, {
+            displayName,
+            language: safeLanguage,
+            email,
+            provider,
+            ...(encryptedVault ? { encryptedVault } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (pubNeedsWrite) {
+        if (!pubData) {
+          batch.set(publicDocRef, {
+            uid,
+            displayName,
+            friendCode: existingFriendCode,
+            clubName: safeClubName,
+            clubOvr: clampedOvr,
+            providerTag: provider,
+            friendRequestPolicy: 'everyone',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.update(publicDocRef, {
+            displayName,
+            clubName: safeClubName,
+            clubOvr: clampedOvr,
+            providerTag: provider,
+            friendRequestPolicy: existingPolicy,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (codeNeedsCreate) {
+        batch.set(finalCodeRef, {
+          uid,
+          displayName,
+          clubName: safeClubName,
+          createdAt: serverTimestamp(),
+        });
+      } else if (codeNeedsUpdate) {
+        batch.update(finalCodeRef, {
+          displayName,
+          clubName: safeClubName,
+        });
+      }
+
+      await batch.commit();
+    } catch (err) {
+      console.warn(`Profile batch sync notice (${uid}):`, err);
     }
-  } catch (err) {
-    console.warn('Friend code sync notice:', err);
   }
 
   // Background atomic upsert to Cloud SQL backend (Firebase ID token verified server-side)
@@ -357,7 +427,7 @@ export async function ensureUserProfiles(
     }),
   }).catch(() => undefined);
 
-  return {
+  const syncedAccount: SyncedUserAccount = {
     uid,
     displayName,
     friendCode: existingFriendCode,
@@ -369,11 +439,14 @@ export async function ensureUserProfiles(
     moderationStrikes,
     chatSuspended,
   };
+
+  lastSyncedProfileCache.set(uid, { fingerprint: syncFingerprint, account: syncedAccount });
+  return syncedAccount;
 }
 
 /**
  * Syncs a manager's updated custom display name across all public Firestore records
- * (users, publicProfiles, friendCodes) so other players see the new name immediately.
+ * (users, publicProfiles, friendCodes) atomically in a single writeBatch.
  */
 export async function updatePublicManagerName(
   account: SyncedUserAccount,
@@ -387,6 +460,8 @@ export async function updatePublicManagerName(
   const safeClubName = ((clubName || 'Free Agent').trim() || 'Free Agent').slice(0, 75);
   const safeLanguage = ((language || 'en').trim() || 'en').slice(0, 12);
 
+  lastSyncedProfileCache.delete(account.uid);
+
   let encryptedVault = '';
   try {
     encryptedVault = await encryptUserPrivateData(
@@ -397,28 +472,30 @@ export async function updatePublicManagerName(
     encryptedVault = '';
   }
 
-  const tasks: Promise<unknown>[] = [
-    updateDoc(doc(db, 'users', account.uid), {
-      displayName,
-      ...(encryptedVault ? { encryptedVault } : {}),
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined),
-    updateDoc(doc(db, 'publicProfiles', account.uid), {
-      displayName,
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined),
-  ];
+  const codeRef = account.friendCode ? doc(db, 'friendCodes', account.friendCode) : null;
+  const codeSnap = codeRef ? await getDoc(codeRef).catch(() => null) : null;
 
-  if (account.friendCode) {
-    tasks.push(
-      updateDoc(doc(db, 'friendCodes', account.friendCode), {
-        displayName,
-        clubName: safeClubName,
-      }).catch(() => undefined)
-    );
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', account.uid), {
+    displayName,
+    ...(encryptedVault ? { encryptedVault } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'publicProfiles', account.uid), {
+    displayName,
+    updatedAt: serverTimestamp(),
+  });
+  if (codeRef && codeSnap?.exists() && codeSnap.data().uid === account.uid) {
+    batch.update(codeRef, {
+      displayName,
+      clubName: safeClubName,
+    });
   }
 
-  tasks.push(
+  await Promise.all([
+    batch.commit().catch((err) => {
+      console.warn('Atomic manager name batch update notice:', err);
+    }),
     authFetch('/api/sql/me', {
       method: 'POST',
       body: JSON.stringify({
@@ -426,28 +503,60 @@ export async function updatePublicManagerName(
         friendCode: account.friendCode,
         language: safeLanguage,
       }),
-    }).catch(() => undefined)
-  );
-
-  await Promise.all(tasks);
+    }).catch(() => undefined),
+  ]);
 }
 
 /**
- * Helper that purges owner-owned social connections & blocks from Firestore.
+ * Paginates through a user-scoped collection query in bounded chunks and deletes matched docs via writeBatch.
+ */
+async function deleteUserOwnedCollectionInBatches(
+  collectionName: 'friendRequests' | 'userBlocks',
+  ownerField: 'toUid' | 'fromUid' | 'blockerUid',
+  uid: string
+): Promise<void> {
+  const PAGE_SIZE = 100;
+  const MAX_PAGES = 10;
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const q: Query<DocumentData> = lastDoc
+      ? query(
+          collection(db, collectionName),
+          where(ownerField, '==', uid),
+          orderBy(documentId()),
+          startAfter(lastDoc),
+          limit(PAGE_SIZE)
+        )
+      : query(
+          collection(db, collectionName),
+          where(ownerField, '==', uid),
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
+        );
+
+    const snap: QuerySnapshot<DocumentData> | null = await getDocs(q).catch(() => null);
+    if (!snap || snap.empty) break;
+
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit().catch(() => undefined);
+
+    if (snap.docs.length < PAGE_SIZE) break;
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+}
+
+/**
+ * Helper that purges owner-owned social connections & blocks from Firestore using paginated batches.
  */
 async function purgeUserSocialRecords(uid: string): Promise<void> {
   try {
-    const [inSnap, outSnap, blockSnap] = await Promise.all([
-      getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', uid), limit(100))).catch(() => null),
-      getDocs(query(collection(db, 'friendRequests'), where('fromUid', '==', uid), limit(100))).catch(() => null),
-      getDocs(query(collection(db, 'userBlocks'), where('blockerUid', '==', uid), limit(100))).catch(() => null),
+    await Promise.all([
+      deleteUserOwnedCollectionInBatches('friendRequests', 'toUid', uid),
+      deleteUserOwnedCollectionInBatches('friendRequests', 'fromUid', uid),
+      deleteUserOwnedCollectionInBatches('userBlocks', 'blockerUid', uid),
     ]);
-
-    const removals: Promise<unknown>[] = [];
-    inSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
-    outSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
-    blockSnap?.docs.forEach((d) => removals.push(deleteDoc(d.ref).catch(() => undefined)));
-    await Promise.all(removals);
   } catch {
     // Best-effort cleanup
   }
@@ -456,7 +565,7 @@ async function purgeUserSocialRecords(uid: string): Promise<void> {
 /**
  * BUTTON 1: Delete My Data Only (keeps user login account intact so they can start fresh).
  * Erases all encrypted local device saves & preferences, friend connections, blocks,
- * resets public club stats, and wipes private encrypted vault data.
+ * resets public club stats, and wipes private encrypted vault data atomically.
  */
 export async function deleteCurrentUserDataOnly(
   account: SyncedUserAccount | null
@@ -468,35 +577,38 @@ export async function deleteCurrentUserDataOnly(
     return { ok: true };
   }
 
+  lastSyncedProfileCache.delete(account.uid);
+  adminCheckCache.delete(account.uid);
+
   try {
     await purgeUserSocialRecords(account.uid);
 
-    const resetTasks: Promise<unknown>[] = [
-      updateDoc(doc(db, 'publicProfiles', account.uid), {
-        clubName: 'Free Agent',
-        clubOvr: 70,
-        friendRequestPolicy: 'everyone',
-        updatedAt: serverTimestamp(),
-      }).catch(() => undefined),
-      updateDoc(doc(db, 'users', account.uid), {
-        encryptedVault: '',
-        updatedAt: serverTimestamp(),
-      }).catch(() => undefined),
-    ];
+    const codeRef = account.friendCode ? doc(db, 'friendCodes', account.friendCode) : null;
+    const codeSnap = codeRef ? await getDoc(codeRef).catch(() => null) : null;
 
-    if (account.friendCode) {
-      resetTasks.push(
-        updateDoc(doc(db, 'friendCodes', account.friendCode), {
-          clubName: 'Free Agent',
-        }).catch(() => undefined)
-      );
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'publicProfiles', account.uid), {
+      clubName: 'Free Agent',
+      clubOvr: 70,
+      friendRequestPolicy: 'everyone',
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'users', account.uid), {
+      encryptedVault: '',
+      updatedAt: serverTimestamp(),
+    });
+    if (codeRef && codeSnap?.exists() && codeSnap.data().uid === account.uid) {
+      batch.update(codeRef, {
+        clubName: 'Free Agent',
+      });
     }
 
-    resetTasks.push(
-      authFetch('/api/sql/user-data', { method: 'DELETE' }).catch(() => undefined)
-    );
-
-    await Promise.all(resetTasks);
+    await Promise.all([
+      batch.commit().catch((err) => {
+        console.warn('Reset user data batch notice:', err);
+      }),
+      authFetch('/api/sql/user-data', { method: 'DELETE' }).catch(() => undefined),
+    ]);
     return { ok: true };
   } catch (err) {
     return {
@@ -520,20 +632,31 @@ export async function deleteCurrentUserAccountAndData(
     return { ok: false, error: 'You must be signed in to delete your account.' };
   }
 
+  lastSyncedProfileCache.delete(account.uid);
+  adminCheckCache.delete(account.uid);
+
   // Wipe local encrypted storage & all social records
   clearAllClubLegacyLocalStorage();
   await purgeUserSocialRecords(account.uid);
 
-  // Delete owner-scoped Firestore profile records
-  const deletions: Promise<unknown>[] = [
-    deleteDoc(doc(db, 'users', account.uid)).catch(() => undefined),
-    deleteDoc(doc(db, 'publicProfiles', account.uid)).catch(() => undefined),
-  ];
-  if (account.friendCode) {
-    deletions.push(deleteDoc(doc(db, 'friendCodes', account.friendCode)).catch(() => undefined));
+  // Atomically delete owner-scoped Firestore profile & referral records
+  const codeRef = account.friendCode ? doc(db, 'friendCodes', account.friendCode) : null;
+  const codeSnap = codeRef ? await getDoc(codeRef).catch(() => null) : null;
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users', account.uid));
+  batch.delete(doc(db, 'publicProfiles', account.uid));
+  batch.delete(doc(db, 'referrals', account.uid));
+  if (codeRef && codeSnap?.exists() && codeSnap.data().uid === account.uid) {
+    batch.delete(codeRef);
   }
-  deletions.push(authFetch('/api/sql/account', { method: 'DELETE' }).catch(() => undefined));
-  await Promise.all(deletions);
+
+  await Promise.all([
+    batch.commit().catch((err) => {
+      console.warn('Delete account batch notice:', err);
+    }),
+    authFetch('/api/sql/account', { method: 'DELETE' }).catch(() => undefined),
+  ]);
 
   try {
     await deleteUser(currentUser);

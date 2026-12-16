@@ -1,15 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   addDoc,
   collection,
   doc,
+  documentId,
+  getDocs,
   limit,
-  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   Bot,
@@ -79,34 +83,109 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     mailtoUrl: string;
   } | null>(null);
   const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [lastTicketDoc, setLastTicketDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreTickets, setHasMoreTickets] = useState(false);
+  const [ticketsIndexed, setTicketsIndexed] = useState(true);
 
-  // Subscribe to player's own tickets (or ALL escalated tickets if signed in as devilz4thewin@gmail.com admin!)
+  const loadTicketsPage = useCallback(
+    async (append: boolean) => {
+      if (!account.uid || account.uid === 'admin_test_local') return;
+      const PAGE_SIZE = 15;
+      const cursor = append ? lastTicketDoc : null;
+      if (append && !cursor) return;
+
+      setTicketsLoading(true);
+      try {
+        const buildQuery = (indexed: boolean) => {
+          if (account.isAdmin) {
+            return cursor
+              ? query(
+                  collection(db, 'supportTickets'),
+                  orderBy('createdAt', 'desc'),
+                  orderBy(documentId(), 'desc'),
+                  startAfter(cursor),
+                  limit(PAGE_SIZE)
+                )
+              : query(
+                  collection(db, 'supportTickets'),
+                  orderBy('createdAt', 'desc'),
+                  orderBy(documentId(), 'desc'),
+                  limit(PAGE_SIZE)
+                );
+          }
+          if (indexed) {
+            return cursor
+              ? query(
+                  collection(db, 'supportTickets'),
+                  where('userId', '==', account.uid),
+                  orderBy('createdAt', 'desc'),
+                  orderBy(documentId(), 'desc'),
+                  startAfter(cursor),
+                  limit(PAGE_SIZE)
+                )
+              : query(
+                  collection(db, 'supportTickets'),
+                  where('userId', '==', account.uid),
+                  orderBy('createdAt', 'desc'),
+                  orderBy(documentId(), 'desc'),
+                  limit(PAGE_SIZE)
+                );
+          }
+          return query(
+            collection(db, 'supportTickets'),
+            where('userId', '==', account.uid),
+            limit(PAGE_SIZE)
+          );
+        };
+
+        let snap;
+        try {
+          snap = await getDocs(buildQuery(ticketsIndexed));
+        } catch (idxErr: unknown) {
+          const msg = idxErr instanceof Error ? idxErr.message : String(idxErr);
+          const code = typeof idxErr === 'object' && idxErr && 'code' in idxErr ? String((idxErr as { code?: unknown }).code) : '';
+          if (ticketsIndexed && !append && (code === 'failed-precondition' || msg.includes('index'))) {
+            setTicketsIndexed(false);
+            if (account.isAdmin) {
+              snap = await getDocs(
+                query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(PAGE_SIZE))
+              );
+            } else {
+              snap = await getDocs(buildQuery(false));
+            }
+          } else {
+            throw idxErr;
+          }
+        }
+
+        const pageItems: TicketRecord[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<TicketRecord, 'id'>),
+        }));
+
+        setTickets((prev) => {
+          if (!append) return pageItems;
+          const seen = new Set(prev.map((t) => t.id));
+          return [...prev, ...pageItems.filter((item) => !seen.has(item.id))];
+        });
+        setLastTicketDoc(snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null);
+        setHasMoreTickets(snap.docs.length === PAGE_SIZE && (account.isAdmin || ticketsIndexed));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'supportTickets');
+      } finally {
+        setTicketsLoading(false);
+      }
+    },
+    [account.uid, account.isAdmin, lastTicketDoc, ticketsIndexed]
+  );
+
+  // Fetch tickets on-demand ONLY when the user opens the Tickets tab (zero background reads on default tab)
   useEffect(() => {
-    if (!open || !account.uid || account.uid === 'admin_test_local') return;
-
-    const ticketsQuery = account.isAdmin
-      ? query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(40))
-      : query(
-          collection(db, 'supportTickets'),
-          where('userId', '==', account.uid),
-          limit(25)
-        );
-
-    const unsub = onSnapshot(
-      ticketsQuery,
-      (snap) => {
-        setTickets(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<TicketRecord, 'id'>),
-          }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'supportTickets')
-    );
-
-    return unsub;
-  }, [open, account.uid, account.isAdmin]);
+    if (!open || view !== 'tickets' || !account.uid || account.uid === 'admin_test_local') return;
+    void loadTicketsPage(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, account.uid, account.isAdmin]);
 
   const handleSendAi = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,6 +305,9 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
+      setTickets((prev) =>
+        prev.map((tk) => (tk.id === ticketId ? { ...tk, status: nextStatus } : tk))
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `supportTickets/${ticketId}`);
     }
@@ -508,61 +590,79 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
         {/* View 3: Submitted Tickets (Admin devilz4thewin@gmail.com sees ALL players' issues!) */}
         {view === 'tickets' && (
           <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-[#0B1117] space-y-2.5">
-            {tickets.length === 0 ? (
+            {ticketsLoading && tickets.length === 0 ? (
+              <div className="text-center py-10 text-xs font-mono text-slate-400">
+                Loading support tickets...
+              </div>
+            ) : tickets.length === 0 ? (
               <div className="text-center py-10 text-xs text-slate-500">
                 No escalated issues yet.
               </div>
             ) : (
-              tickets.map((tk) => (
-                <div
-                  key={tk.id}
-                  className="rounded-xl border border-slate-800 bg-[#131B24] p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-white">{tk.summary}</div>
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase ${
-                        tk.status === 'resolved'
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : tk.status === 'reviewing'
-                          ? 'bg-sky-500/15 text-sky-300'
-                          : 'bg-amber-500/15 text-amber-300'
-                      }`}
-                    >
-                      {tk.status}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-400">
-                    {tk.managerName} ({tk.userEmail}) · {tk.clubName} · {tk.language} ·{' '}
-                    {tk.category.toUpperCase()}
-                  </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">{tk.details}</p>
-                  {tk.aiDiagnosis && (
-                    <p className="text-[11px] text-emerald-400/90">Support: {tk.aiDiagnosis}</p>
-                  )}
+              <>
+                {tickets.map((tk) => (
+                  <div
+                    key={tk.id}
+                    className="rounded-xl border border-slate-800 bg-[#131B24] p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-white">{tk.summary}</div>
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase ${
+                          tk.status === 'resolved'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : tk.status === 'reviewing'
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
+                        {tk.status}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      {tk.managerName} ({tk.userEmail}) · {tk.clubName} · {tk.language} ·{' '}
+                      {tk.category.toUpperCase()}
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{tk.details}</p>
+                    {tk.aiDiagnosis && (
+                      <p className="text-[11px] text-emerald-400/90">Support: {tk.aiDiagnosis}</p>
+                    )}
 
-                  {account.isAdmin && tk.status !== 'resolved' && (
-                    <div className="pt-1.5 flex items-center gap-2">
-                      {tk.status === 'open' && (
+                    {account.isAdmin && tk.status !== 'resolved' && (
+                      <div className="pt-1.5 flex items-center gap-2">
+                        {tk.status === 'open' && (
+                          <button
+                            type="button"
+                            onClick={() => handleAdminStatusChange(tk.id, 'reviewing')}
+                            className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold hover:bg-sky-500/30"
+                          >
+                            Mark Reviewing
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleAdminStatusChange(tk.id, 'reviewing')}
-                          className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold hover:bg-sky-500/30"
+                          onClick={() => handleAdminStatusChange(tk.id, 'resolved')}
+                          className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
                         >
-                          Mark Reviewing
+                          Mark Resolved
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleAdminStatusChange(tk.id, 'resolved')}
-                        className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
-                      >
-                        Mark Resolved
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {hasMoreTickets && (
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={ticketsLoading}
+                      onClick={() => void loadTicketsPage(true)}
+                      className="px-4 py-1.5 rounded-lg border border-slate-700 bg-[#131B24] hover:bg-slate-800 text-xs font-semibold text-slate-200 disabled:opacity-50 transition-colors"
+                    >
+                      {ticketsLoading ? 'Loading...' : 'Load More Tickets'}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

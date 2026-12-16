@@ -4,15 +4,14 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
   updateProfile,
+  type User,
 } from 'firebase/auth';
 import { Gamepad2, Gift, Globe, Lock, LogOut, Mail, Maximize2, Minimize2, Play, ShieldCheck, UserPlus } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { ASSETS } from '../data/assets';
 import {
   auth,
-  authPersistenceReady,
   completePendingRedirectSignIn,
   googleProvider,
   LoginProviderTag,
@@ -24,6 +23,7 @@ import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   onProviderSelected: (tag: LoginProviderTag) => void;
+  onAuthSuccess?: (user: User) => void;
   onGuestMode: () => void;
   pendingReferralCode?: string | null;
   isFullscreen?: boolean;
@@ -32,6 +32,7 @@ interface AuthScreenProps {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onProviderSelected,
+  onAuthSuccess,
   onGuestMode,
   pendingReferralCode,
   isFullscreen = false,
@@ -120,24 +121,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setError(null);
     setInfoMsg(null);
     setBusy(tag);
+    onProviderSelected(tag);
     try {
-      onProviderSelected(tag);
-      await authPersistenceReady;
-      await signInWithPopup(auth, googleProvider);
+      // Call signInWithPopup synchronously inside the user click stack so mobile/desktop browsers preserve user gesture activation
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        onAuthSuccess?.(cred.user);
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-      if (
-        !inIframe &&
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment')
-      ) {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirErr) {
-          setError(mapAuthError(redirErr));
-        }
+      if (code === 'auth/popup-blocked') {
+        setError(
+          'Your browser blocked the Google sign-in window. Please allow popups for this site and tap Sign In again, or sign in with Email / Password below.'
+        );
       } else {
         setError(mapAuthError(err));
       }
@@ -181,7 +177,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setBusy('email');
     try {
       onProviderSelected('email');
-      await authPersistenceReady;
       if (mode === 'register') {
         const cleanName = managerName.trim() || trimmedEmail.split('@')[0];
         const nameCheck = validateManagerName(cleanName);
@@ -193,8 +188,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
         await updateProfile(cred.user, { displayName: cleanName.slice(0, 28) });
         await cred.user.reload().catch(() => {});
+        onAuthSuccess?.(cred.user);
       } else {
-        await signInWithEmailAndPassword(auth, trimmedEmail, password);
+        const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+        if (cred?.user) {
+          onAuthSuccess?.(cred.user);
+        }
       }
     } catch (err) {
       setError(mapAuthError(err));

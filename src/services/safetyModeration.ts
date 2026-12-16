@@ -1,5 +1,5 @@
 // Safety Reporting, Automated Illegal-Content Enforcement & Developer Email Notification Service
-import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import {
   db,
   deleteCurrentUserAccountAndData,
@@ -196,36 +196,39 @@ export async function enforceIllegalChatViolation(params: {
     `Displayed formal legal/safety warning explaining that sexual services, drugs, and illegal offers are strictly prohibited and repeat offenses result in permanent account deletion.`,
   ];
 
-  // Persist strike & chat suspension on users/{uid}
+  // Atomically persist strike/suspension on users/{uid} AND create safetyReports audit log in one writeBatch
+  const safetyReportPayload = {
+    incidentType: isRepeatOffense ? 'repeat_offense_termination' : 'auto_illegal_block',
+    reporterUid: account.uid,
+    reporterName: 'Automated Safety Moderator',
+    offenderUid: account.uid,
+    offenderName: account.displayName.slice(0, 75),
+    chatId: chatId.slice(0, 128),
+    category: category.slice(0, 40),
+    details: `Automated block triggered in chat with ${peerName} (${peerUid}). Category: ${categoryLabel}. Strike #${nextStrikes}.`,
+    stepsTakenSummary: stepsTaken.join(' | ').slice(0, 1400),
+    status: 'open',
+    recipientEmail: 'devilz4thewin@gmail.com',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(doc(db, 'users', account.uid), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', account.uid), {
       moderationStrikes: nextStrikes,
       chatSuspended: true,
       updatedAt: serverTimestamp(),
     });
+    batch.set(doc(collection(db, 'safetyReports')), safetyReportPayload);
+    await batch.commit();
   } catch (err) {
-    console.warn('Could not persist moderation strike to users doc:', err);
-  }
-
-  // Persist automated safety incident log to Firestore
-  try {
-    await addDoc(collection(db, 'safetyReports'), {
-      incidentType: isRepeatOffense ? 'repeat_offense_termination' : 'auto_illegal_block',
-      reporterUid: account.uid,
-      reporterName: 'Automated Safety Moderator',
-      offenderUid: account.uid,
-      offenderName: account.displayName.slice(0, 75),
-      chatId: chatId.slice(0, 128),
-      category: category.slice(0, 40),
-      details: `Automated block triggered in chat with ${peerName} (${peerUid}). Category: ${categoryLabel}. Strike #${nextStrikes}.`,
-      stepsTakenSummary: stepsTaken.join(' | ').slice(0, 1400),
-      status: 'open',
-      recipientEmail: 'devilz4thewin@gmail.com',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn('Firestore auto safetyReport notice:', err);
+    console.warn('Atomic violation batch notice, falling back to standalone safetyReport:', err);
+    try {
+      await addDoc(collection(db, 'safetyReports'), safetyReportPayload);
+    } catch (reportErr) {
+      console.warn('Firestore auto safetyReport notice:', reportErr);
+    }
   }
 
   let accountTerminated = false;

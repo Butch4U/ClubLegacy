@@ -2,8 +2,10 @@ import { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  documentId,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -208,66 +210,96 @@ export function sharedAuctionToTarget(
 }
 
 /**
- * Subscribes to live user-only open auctions in Firestore (user listings + active user bids on generated lots).
+ * Subscribes to live user-only open auctions in Firestore (user listings + active user bids on generated lots),
+ * ordered soonest-ending first with a tight 25-lot cap and automatic unindexed fallback.
  */
 export function subscribeOpenTransferAuctions(
   onUpdate: (docs: SharedAuctionDoc[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(
-    collection(db, 'transferAuctions'),
-    where('status', '==', 'open'),
-    limit(40)
-  );
+  let active = true;
+  let unsub: (() => void) | null = null;
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: SharedAuctionDoc[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (d && typeof d.lotId === 'string' && typeof d.playerName === 'string') {
-          items.push({
-            lotId: d.lotId,
-            source: d.source === 'user' ? 'user' : 'generated',
-            status: d.status === 'closed' ? 'closed' : 'open',
-            cycleId: Number(d.cycleId) || 0,
-            sellerUid: String(d.sellerUid || 'system'),
-            sellingClub: String(d.sellingClub || 'Transfer Pool'),
-            playerId: String(d.playerId || docSnap.id),
-            playerName: String(d.playerName),
-            playerNationality: String(d.playerNationality || 'International'),
-            playerPosition: (['GK', 'DEF', 'MID', 'FWD'].includes(d.playerPosition)
-              ? d.playerPosition
-              : 'MID') as Position,
-            playerAge: Number(d.playerAge) || 24,
-            playerRating: Number(d.playerRating) || 72,
-            playerPotential: Number(d.playerPotential) || 76,
-            playerWage: Number(d.playerWage) || 12000,
-            playerIsWonderkid: Boolean(d.playerIsWonderkid),
-            estimatedValue: Number(d.estimatedValue) || 1_000_000,
-            askingPrice: Number(d.askingPrice) || 1_000_000,
-            currentBid: Number(d.currentBid) || 1_000_000,
-            minIncrement: Number(d.minIncrement) || 100_000,
-            highestBidder: String(d.highestBidder || ''),
-            highestBidderUid: String(d.highestBidderUid || ''),
-            bidCount: Number(d.bidCount) || 0,
-            endsAtMs: Number(d.endsAtMs) || Date.now() + AUCTION_CYCLE_MS,
-            extensionCount: Math.max(0, Number(d.extensionCount) || 0),
-          });
-        }
-      });
-      onUpdate(items);
-    },
-    (err) => {
-      if (onError) onError(err);
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'transferAuctions');
-      } catch {
-        // Non-fatal fallback to local cycle lots
+  const parseSnap = (docs: { id: string; data: () => Record<string, unknown> }[]) => {
+    const items: SharedAuctionDoc[] = [];
+    docs.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (d && typeof d.lotId === 'string' && typeof d.playerName === 'string') {
+        items.push({
+          lotId: d.lotId,
+          source: d.source === 'user' ? 'user' : 'generated',
+          status: d.status === 'closed' ? 'closed' : 'open',
+          cycleId: Number(d.cycleId) || 0,
+          sellerUid: String(d.sellerUid || 'system'),
+          sellingClub: String(d.sellingClub || 'Transfer Pool'),
+          playerId: String(d.playerId || docSnap.id),
+          playerName: String(d.playerName),
+          playerNationality: String(d.playerNationality || 'International'),
+          playerPosition: (['GK', 'DEF', 'MID', 'FWD'].includes(String(d.playerPosition))
+            ? d.playerPosition
+            : 'MID') as Position,
+          playerAge: Number(d.playerAge) || 24,
+          playerRating: Number(d.playerRating) || 72,
+          playerPotential: Number(d.playerPotential) || 76,
+          playerWage: Number(d.playerWage) || 12000,
+          playerIsWonderkid: Boolean(d.playerIsWonderkid),
+          estimatedValue: Number(d.estimatedValue) || 1_000_000,
+          askingPrice: Number(d.askingPrice) || 1_000_000,
+          currentBid: Number(d.currentBid) || 1_000_000,
+          minIncrement: Number(d.minIncrement) || 100_000,
+          highestBidder: String(d.highestBidder || ''),
+          highestBidderUid: String(d.highestBidderUid || ''),
+          bidCount: Number(d.bidCount) || 0,
+          endsAtMs: Number(d.endsAtMs) || Date.now() + AUCTION_CYCLE_MS,
+          extensionCount: Math.max(0, Number(d.extensionCount) || 0),
+        });
       }
-    }
-  );
+    });
+    items.sort((a, b) => a.endsAtMs - b.endsAtMs);
+    onUpdate(items);
+  };
+
+  const attach = (indexed: boolean) => {
+    if (!active) return;
+    const q = indexed
+      ? query(
+          collection(db, 'transferAuctions'),
+          where('status', '==', 'open'),
+          orderBy('endsAtMs', 'asc'),
+          orderBy(documentId(), 'asc'),
+          limit(25)
+        )
+      : query(
+          collection(db, 'transferAuctions'),
+          where('status', '==', 'open'),
+          limit(25)
+        );
+
+    unsub = onSnapshot(
+      q,
+      (snap) => parseSnap(snap.docs),
+      (err) => {
+        if (indexed && (err.code === 'failed-precondition' || err.message.includes('index'))) {
+          unsub?.();
+          attach(false);
+          return;
+        }
+        if (onError) onError(err);
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'transferAuctions');
+        } catch {
+          // Non-fatal fallback to local cycle lots
+        }
+      }
+    );
+  };
+
+  attach(true);
+
+  return () => {
+    active = false;
+    unsub?.();
+  };
 }
 
 /**

@@ -98,42 +98,46 @@ export function initPwaSupport(): void {
   });
 
   if ('serviceWorker' in navigator) {
-    const fallbackRegister = () => {
+    const registerFallbackSw = () => {
       navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .then((reg) => {
           if (reg.active) emit({ offlineReady: true });
         })
         .catch(() => {});
     };
 
-    try {
-      updateSwFn = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-          emit({ needRefresh: true });
-        },
-        onOfflineReady() {
-          emit({ offlineReady: true });
-        },
-        onRegisteredSW(_swUrl, registration) {
-          if (!registration) {
-            fallbackRegister();
-            return;
-          }
-          // Check for fresh app builds every 60 minutes while online & visible
-          window.setInterval(() => {
-            if (navigator.onLine && document.visibilityState === 'visible') {
-              void registration.update().catch(() => {});
+    if (import.meta.env.PROD) {
+      try {
+        updateSwFn = registerSW({
+          immediate: false,
+          onNeedRefresh() {
+            emit({ needRefresh: true });
+          },
+          onOfflineReady() {
+            emit({ offlineReady: true });
+          },
+          onRegisteredSW(_swUrl, registration) {
+            if (!registration) {
+              registerFallbackSw();
+              return;
             }
-          }, 60 * 60 * 1000);
-        },
-        onRegisterError() {
-          fallbackRegister();
-        },
-      });
-    } catch {
-      fallbackRegister();
+            // Check for fresh app builds every 60 minutes while online & visible
+            window.setInterval(() => {
+              if (navigator.onLine && document.visibilityState === 'visible') {
+                void registration.update().catch(() => {});
+              }
+            }, 60 * 60 * 1000);
+          },
+          onRegisterError() {
+            registerFallbackSw();
+          },
+        });
+      } catch {
+        registerFallbackSw();
+      }
+    } else {
+      registerFallbackSw();
     }
   }
 }
