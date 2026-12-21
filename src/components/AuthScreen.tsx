@@ -17,6 +17,7 @@ import {
   googleProvider,
   LoginProviderTag,
 } from '../firebase';
+import { detectActiveWebPortal } from '../services/webGamePortals';
 import { validateManagerName } from '../utils/contentFilter';
 import { GameLogo } from './GameLogo';
 import { MusicControlWidget } from './MusicControlWidget';
@@ -47,6 +48,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const showGameJoltWidget = (() => {
+    if (typeof window === 'undefined') return false;
+    if (detectActiveWebPortal() !== 'standalone') return false;
+    try {
+      const host = (window.location.hostname || '').toLowerCase();
+      const ref = (document.referrer || '').toLowerCase();
+      if (
+        host.includes('gamejolt') ||
+        host.includes('itch.zone') ||
+        host.includes('itch.io') ||
+        ref.includes('gamejolt') ||
+        ref.includes('itch.io')
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    return true;
+  })();
 
   const mapAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code ?? '';
@@ -633,6 +655,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 are disabled in Guest Mode until you create an account.
               </p>
             </div>
+
+            {/* Official Game Jolt Package Widget (Standalone Web Only) */}
+            {showGameJoltWidget && (
+              <div className="pt-2 border-t border-[#1B2D52] space-y-1.5">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 text-center">
+                  Also Available on Game Jolt
+                </div>
+                <div className="w-full flex justify-center overflow-hidden rounded-lg border border-[#1B2D52] bg-[#0B1117]">
+                  <iframe
+                    title="Club Legacy on Game Jolt"
+                    src="https://widgets.gamejolt.com/package/v1?key=DPLeTDky"
+                    frameBorder={0}
+                    loading="lazy"
+                    width={500}
+                    height={245}
+                    className="w-full max-w-[500px] h-[245px] border-0"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
