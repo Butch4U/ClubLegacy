@@ -1026,7 +1026,14 @@ app.post('/api/ads/verify-reward', adsLimiter, (req, res) => {
       return;
     }
 
-    const validProviders = ['admob_twa', 'google_h5_ads', 'sponsor_preview'];
+    const validProviders = [
+      'admob_twa',
+      'google_h5_ads',
+      'sponsor_preview',
+      'applixir_web',
+      'crazygames_sdk',
+      'gamedistribution_sdk',
+    ];
     if (!validProviders.includes(provider)) {
       res.status(400).json({ ok: false, error: 'Unsupported ad provider.' });
       return;

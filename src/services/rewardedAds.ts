@@ -316,13 +316,25 @@ async function tryShowApplixirRewardedAd(): Promise<{ handled: boolean; complete
             return;
           }
 
-          if (type === 'skipped' || type === 'ad-interrupted' || type === 'user-close') {
+          if (type === 'consentdeclined' || type === 'consentunavailable') {
+            finish(false, false, false);
+            return;
+          }
+
+          if (
+            type === 'skipped' ||
+            type === 'adskippednoreward' ||
+            type === 'manuallyended' ||
+            type === 'ad-interrupted' ||
+            type === 'user-close'
+          ) {
             finish(true, rewarded, false);
             return;
           }
 
           if (
             type === 'alladscompleted' ||
+            type === 'thankyoumodalclosed' ||
             type === 'closed' ||
             type === 'close' ||
             type === 'ad-closed' ||

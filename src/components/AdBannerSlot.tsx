@@ -266,7 +266,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
             <iframe
               title="Sponsored Display"
               srcDoc={adsterraDoc}
-              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
               scrolling="no"
               frameBorder={0}
               width={160}
