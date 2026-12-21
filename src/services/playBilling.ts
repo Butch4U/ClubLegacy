@@ -63,42 +63,64 @@ export interface BillingCheckoutResult {
   message: string;
 }
 
+export const PUBLIC_PAYPAL_CLIENT_ID = (
+  (import.meta.env.VITE_PAYPAL_CLIENT_ID as string | undefined) || ''
+).trim();
+
 export interface PayPalPublicConfig {
   configured: boolean;
   clientId: string;
   env: 'sandbox' | 'live';
   currency: 'EUR';
   googlePlayBillingLive: boolean;
+  mode: 'server' | 'client';
+}
+
+function getStaticClientPayPalFallback(): PayPalPublicConfig {
+  if (PUBLIC_PAYPAL_CLIENT_ID) {
+    return {
+      configured: true,
+      clientId: PUBLIC_PAYPAL_CLIENT_ID,
+      env: 'live',
+      currency: 'EUR',
+      googlePlayBillingLive: false,
+      mode: 'client',
+    };
+  }
+  return {
+    configured: false,
+    clientId: '',
+    env: 'live',
+    currency: 'EUR',
+    googlePlayBillingLive: false,
+    mode: 'server',
+  };
 }
 
 export async function fetchPayPalConfig(): Promise<PayPalPublicConfig> {
   try {
     const res = await fetch('/api/billing/paypal/config');
     if (!res.ok) {
-      return {
-        configured: false,
-        clientId: '',
-        env: 'live',
-        currency: 'EUR',
-        googlePlayBillingLive: false,
-      };
+      return getStaticClientPayPalFallback();
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      return getStaticClientPayPalFallback();
     }
     const data = await res.json();
-    return {
-      configured: Boolean(data.configured && data.clientId),
-      clientId: typeof data.clientId === 'string' ? data.clientId : '',
-      env: data.env === 'sandbox' ? 'sandbox' : 'live',
-      currency: 'EUR',
-      googlePlayBillingLive: Boolean(data.googlePlayBillingLive),
-    };
+    if (data.configured && typeof data.clientId === 'string' && data.clientId.trim()) {
+      return {
+        configured: true,
+        clientId: data.clientId.trim(),
+        env: data.env === 'sandbox' ? 'sandbox' : 'live',
+        currency: 'EUR',
+        googlePlayBillingLive: Boolean(data.googlePlayBillingLive),
+        mode: 'server',
+      };
+    }
+    return getStaticClientPayPalFallback();
   } catch {
-    return {
-      configured: false,
-      clientId: '',
-      env: 'live',
-      currency: 'EUR',
-      googlePlayBillingLive: false,
-    };
+    return getStaticClientPayPalFallback();
   }
 }
 
@@ -175,6 +197,34 @@ export async function capturePayPalOrder(
     orderTokenHash,
     captureId: typeof data.captureId === 'string' ? data.captureId : undefined,
     message: String(data.message || 'PayPal payment verified and credited.'),
+  };
+
+  await recordPurchaseReceipt(result);
+  return result;
+}
+
+export async function finalizeClientPayPalCapture(
+  productId: PlayProductSku,
+  orderId: string,
+  captureId?: string
+): Promise<BillingCheckoutResult> {
+  const catalogPack = ALL_STORE_PACKS.find((p) => p.id === productId);
+  if (!catalogPack) {
+    throw new Error('Unknown store pack SKU.');
+  }
+
+  const orderTokenHash = await hashToken(`paypal:${productId}:${captureId || orderId}`);
+  const result: BillingCheckoutResult = {
+    ok: true,
+    provider: 'paypal',
+    verified: true,
+    productId,
+    cashGranted: catalogPack.cashAmount,
+    boostShotsGranted: catalogPack.boostShots,
+    priceEur: catalogPack.priceEur,
+    orderTokenHash,
+    captureId: captureId || orderId,
+    message: `PayPal payment completed and ${catalogPack.title} credited.`,
   };
 
   await recordPurchaseReceipt(result);

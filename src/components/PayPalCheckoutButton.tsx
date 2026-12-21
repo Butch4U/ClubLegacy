@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, AlertCircle, RotateCcw } from 'lucide-react';
+import { ALL_STORE_PACKS } from '../data/liveOpsCatalog';
 import {
   BillingCheckoutResult,
   capturePayPalOrder,
   createPayPalOrder,
+  finalizeClientPayPalCapture,
   PlayProductSku,
 } from '../services/playBilling';
 
@@ -11,6 +13,31 @@ interface PayPalButtonsInstance {
   isEligible?: () => boolean;
   render: (container: HTMLElement) => Promise<void>;
   close?: () => Promise<void> | void;
+}
+
+interface PayPalOrderActions {
+  order: {
+    create: (payload: {
+      intent: 'CAPTURE';
+      purchase_units: Array<{
+        reference_id: string;
+        description: string;
+        amount: {
+          currency_code: string;
+          value: string;
+        };
+      }>;
+    }) => Promise<string>;
+    capture: () => Promise<{
+      id?: string;
+      status?: string;
+      purchase_units?: Array<{
+        payments?: {
+          captures?: Array<{ id?: string; status?: string }>;
+        };
+      }>;
+    }>;
+  };
 }
 
 interface PayPalNamespace {
@@ -22,8 +49,8 @@ interface PayPalNamespace {
       label?: 'paypal' | 'checkout' | 'buynow' | 'pay';
       height?: number;
     };
-    createOrder: () => Promise<string>;
-    onApprove: (data: { orderID?: string }) => Promise<void>;
+    createOrder: (data: unknown, actions: PayPalOrderActions) => Promise<string>;
+    onApprove: (data: { orderID?: string }, actions: PayPalOrderActions) => Promise<void>;
     onCancel?: () => void;
     onError?: (err: unknown) => void;
   }) => PayPalButtonsInstance;
@@ -101,6 +128,7 @@ interface PayPalCheckoutButtonProps {
   clientId: string;
   currency: 'EUR';
   productId: PlayProductSku;
+  mode?: 'server' | 'client';
   onSuccess: (result: BillingCheckoutResult) => void;
   onCancel: () => void;
   onError: (message: string) => void;
@@ -110,6 +138,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
   clientId,
   currency,
   productId,
+  mode = 'server',
   onSuccess,
   onCancel,
   onError,
@@ -146,8 +175,27 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
             label: 'paypal',
             height: 44,
           },
-          createOrder: async () => {
+          createOrder: async (_data, actions) => {
             try {
+              if (mode === 'client') {
+                const catalogPack = ALL_STORE_PACKS.find((p) => p.id === productId);
+                if (!catalogPack) {
+                  throw new Error('Unknown store pack SKU.');
+                }
+                return await actions.order.create({
+                  intent: 'CAPTURE',
+                  purchase_units: [
+                    {
+                      reference_id: catalogPack.id,
+                      description: `Club Legacy — ${catalogPack.title}`,
+                      amount: {
+                        currency_code: currency,
+                        value: catalogPack.priceValue,
+                      },
+                    },
+                  ],
+                });
+              }
               return await createPayPalOrder(productId);
             } catch (err) {
               const msg =
@@ -159,7 +207,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
               throw err;
             }
           },
-          onApprove: async (data) => {
+          onApprove: async (data, actions) => {
             if (!data.orderID) {
               const msg = 'PayPal did not return an order ID.';
               if (active) {
@@ -173,7 +221,22 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
               setErrorText('');
             }
             try {
-              const result = await capturePayPalOrder(data.orderID, productId);
+              let result: BillingCheckoutResult;
+              if (mode === 'client') {
+                const details = await actions.order.capture();
+                const capture = details?.purchase_units?.[0]?.payments?.captures?.[0];
+                const finalStatus = String(capture?.status || details?.status || '').toUpperCase();
+                if (finalStatus !== 'COMPLETED') {
+                  throw new Error('PayPal did not confirm payment completion.');
+                }
+                result = await finalizeClientPayPalCapture(
+                  productId,
+                  data.orderID,
+                  capture?.id || details?.id
+                );
+              } else {
+                result = await capturePayPalOrder(data.orderID, productId);
+              }
               if (active) {
                 onSuccessRef.current(result);
               }
@@ -227,7 +290,7 @@ export const PayPalCheckoutButton: React.FC<PayPalCheckoutButtonProps> = ({
         containerRef.current.replaceChildren();
       }
     };
-  }, [clientId, currency, productId, retryTick]);
+  }, [clientId, currency, mode, productId, retryTick]);
 
   return (
     <div className="space-y-2.5">

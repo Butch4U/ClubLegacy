@@ -571,8 +571,11 @@ app.get('/AndroidManifest-AD-ID.xml', (_req, res) => {
 
 // Dynamic Android Digital Asset Links for Google Play Trusted Web Activity (TWA)
 const DEFAULT_ANDROID_PACKAGE_NAME = 'club.legacy1.aab';
-const DEFAULT_ANDROID_SHA256_FINGERPRINT =
-  '64:24:56:17:F2:EC:C9:52:24:2B:B9:27:0C:44:7B:C8:CF:6F:BA:0A:11:78:FA:3E:D5:0C:F9:F9:D2:30:85:66';
+const DEFAULT_ANDROID_SHA256_FINGERPRINT = [
+  'E0:4E:29:F4:19:43:BC:C2:EA:BC:B8:09:96:C5:98:7C:15:7A:A8:9A:EC:85:11:2A:B2:E0:5C:8C:BB:92:BD:5C',
+  '67:C4:E6:47:B3:BF:36:18:B8:DF:28:2D:08:6E:D8:C7:F0:60:81:92:8C:8F:F9:14:4F:62:A6:FB:7C:CF:ED:7B',
+  '64:24:56:17:F2:EC:C9:52:24:2B:B9:27:0C:44:7B:C8:CF:6F:BA:0A:11:78:FA:3E:D5:0C:F9:F9:D2:30:85:66',
+].join(',');
 
 app.get('/.well-known/assetlinks.json', (_req, res) => {
   const envPkg = (process.env.ANDROID_PACKAGE_NAME || '').trim();

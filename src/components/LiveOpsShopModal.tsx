@@ -326,7 +326,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                           }`}
                         >
                           <ShoppingBag className="w-3.5 h-3.5" />
-                          <span>Buy {displayPrice} · PayPal / Play</span>
+                          <span>Buy {displayPrice} · PayPal / Card</span>
                         </button>
                       </div>
                     );
@@ -414,7 +414,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                           }`}
                         >
                           <Zap className="w-3.5 h-3.5" />
-                          <span>Buy {displayPrice} · PayPal / Play</span>
+                          <span>Buy {displayPrice} · PayPal / Card</span>
                         </button>
                       </div>
                     );
@@ -507,7 +507,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                           }`}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          <span>Buy {displayPrice} · PayPal / Play</span>
+                          <span>Buy {displayPrice} · PayPal / Card</span>
                         </button>
                       </div>
                     );
@@ -585,7 +585,7 @@ export const LiveOpsShopModal: React.FC<LiveOpsShopModalProps> = ({
                         >
                           <Shirt className="w-3.5 h-3.5" />
                           <span>
-                            {owned ? 'Unlocked in Kit Studio' : `Unlock ${displayPrice} · PayPal / Play`}
+                            {owned ? 'Unlocked in Kit Studio' : `Unlock ${displayPrice} · PayPal / Card`}
                           </span>
                         </button>
                       </div>

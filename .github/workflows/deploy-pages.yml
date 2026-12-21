@@ -33,7 +33,16 @@ jobs:
       - name: Build Club Legacy for GitHub Pages
         env:
           VITE_BASE_PATH: /ClubLegacy/
-          VITE_GOOGLE_ADSENSE_BANNER_SLOT: ${{ vars.VITE_GOOGLE_ADSENSE_BANNER_SLOT }}
+          VITE_PAYPAL_CLIENT_ID: ${{ vars.VITE_PAYPAL_CLIENT_ID || secrets.VITE_PAYPAL_CLIENT_ID || vars.PAYPAL_CLIENT_ID || secrets.PAYPAL_CLIENT_ID }}
+          VITE_ADSTERRA_BANNER_KEY: ${{ vars.VITE_ADSTERRA_BANNER_KEY || secrets.VITE_ADSTERRA_BANNER_KEY }}
+          VITE_ADSTERRA_BANNER_HOST: ${{ vars.VITE_ADSTERRA_BANNER_HOST || secrets.VITE_ADSTERRA_BANNER_HOST }}
+          VITE_MONETAG_ZONE_ID: ${{ vars.VITE_MONETAG_ZONE_ID || secrets.VITE_MONETAG_ZONE_ID }}
+          VITE_MONETAG_SCRIPT_SRC: ${{ vars.VITE_MONETAG_SCRIPT_SRC || secrets.VITE_MONETAG_SCRIPT_SRC }}
+          VITE_APPLIXIR_ZONE_ID: ${{ vars.VITE_APPLIXIR_ZONE_ID || secrets.VITE_APPLIXIR_ZONE_ID }}
+          VITE_APPLIXIR_GAME_ID: ${{ vars.VITE_APPLIXIR_GAME_ID || secrets.VITE_APPLIXIR_GAME_ID }}
+          VITE_APPLIXIR_DEV_ID: ${{ vars.VITE_APPLIXIR_DEV_ID || secrets.VITE_APPLIXIR_DEV_ID }}
+          VITE_GAMEDISTRIBUTION_GAME_ID: ${{ vars.VITE_GAMEDISTRIBUTION_GAME_ID || secrets.VITE_GAMEDISTRIBUTION_GAME_ID }}
+          VITE_GOOGLE_ADSENSE_BANNER_SLOT: ${{ vars.VITE_GOOGLE_ADSENSE_BANNER_SLOT || secrets.VITE_GOOGLE_ADSENSE_BANNER_SLOT }}
         run: npm run build
 
       - name: Ensure .nojekyll and SPA fallback exist
@@ -59,3 +68,31 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  build-portal-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Build relative-path package for CrazyGames & GameDistribution
+        env:
+          VITE_BASE_PATH: ./
+          VITE_GAMEDISTRIBUTION_GAME_ID: ${{ vars.VITE_GAMEDISTRIBUTION_GAME_ID || secrets.VITE_GAMEDISTRIBUTION_GAME_ID }}
+        run: npm run build
+
+      - name: Upload CrazyGames & GameDistribution ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: club-legacy-crazygames-gamedistribution
+          path: ./dist
+          retention-days: 30

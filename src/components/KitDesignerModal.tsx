@@ -416,7 +416,7 @@ export const KitDesignerModal: React.FC<KitDesignerModalProps> = ({
                           className="w-full py-1.5 rounded-lg bg-gradient-to-r from-[#0088FF] to-[#FF2800] hover:brightness-110 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition-all"
                         >
                           <Sparkles className="w-3 h-3" />
-                          <span>Unlock {addon.priceEur} · PayPal / Play</span>
+                          <span>Unlock {addon.priceEur} · PayPal / Card</span>
                         </button>
                       )}
                     </div>

@@ -200,7 +200,7 @@ export const YouthAcademyView: React.FC<YouthAcademyViewProps> = ({
           </button>
           {!alreadySigned && !nextSlot.isFree && !nextSlot.isMaxed && (
             <div className="text-[11px] text-slate-400 text-center">
-              Secure checkout via PayPal or Google Play
+              Secure checkout via PayPal or Debit/Credit Card
             </div>
           )}
         </div>

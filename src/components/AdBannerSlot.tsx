@@ -1,20 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ADSTERRA_BANNER_HOST,
+  ADSTERRA_BANNER_KEY,
   GOOGLE_ADSENSE_BANNER_SLOT,
   GOOGLE_ADSENSE_CLIENT_ID,
+  MONETAG_SCRIPT_SRC,
+  MONETAG_ZONE_ID,
   pushDisplayAdSlot,
 } from '../services/rewardedAds';
+import {
+  clearCrazyGamesSideBanner,
+  detectActiveWebPortal,
+  requestCrazyGamesSideBanner,
+} from '../services/webGamePortals';
 
 interface AdBannerSlotProps {
   /** Unique key per placement context (e.g., "club-legacy-web-right-rail") */
   placementId?: string;
   /** Optional explicit AdSense ad unit slot ID */
   slotId?: string;
-  /** Compact fixed right-hand vertical rail (120x240, smallest valid AdSense vertical unit) or horizontal banner */
+  /** Compact fixed right-hand vertical rail or horizontal banner */
   variant?: 'right-rail' | 'banner';
   /** When true, only renders in standard website browser sessions (never inside Android TWA / installed PWA app) */
   webOnly?: boolean;
 }
+
+const MONETAG_SCRIPT_ID = 'club-legacy-monetag-tag';
 
 /**
  * Detects whether the app is running as the website version in a browser tab,
@@ -44,12 +55,26 @@ export function isWebsiteBrowserRuntime(): boolean {
   return true;
 }
 
+function sanitizeAdKey(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+function sanitizeAdHost(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9.-]/g, '').slice(0, 120) || 'www.highperformanceformat.com';
+}
+
+function buildAdsterraIframeHtml(bannerKey: string, host: string): string {
+  const safeKey = sanitizeAdKey(bannerKey);
+  const safeHost = sanitizeAdHost(host);
+  return `<!doctype html><html><head><meta charset="utf-8"/><style>html,body{margin:0;padding:0;width:160px;height:300px;overflow:hidden;background:#0B152A;display:flex;align-items:center;justify-content:center;}</style></head><body><script type="text/javascript">atOptions={'key':'${safeKey}','format':'iframe','height':300,'width':160,'params':{}};</script><script type="text/javascript" src="https://${safeHost}/${safeKey}/invoke.js"></script></body></html>`;
+}
+
 /**
- * Policy-compliant fixed-dimension Google AdSense display unit for the website version.
- * - Uses `data-full-width-responsive="false"` and fixed dimensions (`120x240` smallest valid vertical
- *   unit on the right rail) so AdSense NEVER injects `height: auto !important` onto parent flex containers.
- * - NEVER conditionally unmounts or inserts siblings around `<ins>` after mount so React
- *   cannot hit NotFoundError (removeChild/insertBefore) if AdSense mutates the slot DOM.
+ * Multi-network compact right-rail display ad unit:
+ * 1. CrazyGames Portal Banner (auto-active on CrazyGames)
+ * 2. Adsterra compact 160x300 scaled to 120x225 inside a sandboxed iframe (works on github.io)
+ * 3. Monetag lightweight async web tag (works on github.io)
+ * 4. Google AdSense compact 120x240 display unit (auto-collapses to 0px if unfilled)
  */
 export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
   ({
@@ -62,11 +87,17 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
       if (typeof window !== 'undefined' && window.AndroidAdMob) return false;
       return webOnly ? isWebsiteBrowserRuntime() : true;
     });
+    const portal = useMemo(() => detectActiveWebPortal(), []);
+    const safeAdsterraKey = sanitizeAdKey(ADSTERRA_BANNER_KEY);
+    const safeAdsterraHost = sanitizeAdHost(ADSTERRA_BANNER_HOST);
     const resolvedSlot = (slotId || GOOGLE_ADSENSE_BANNER_SLOT || '').trim();
+    const crazyBannerContainerId = 'club-legacy-cg-side-banner';
+
     const insRef = useRef<HTMLModElement | null>(null);
     const [adStatus, setAdStatus] = useState<'loading' | 'filled' | 'unfilled'>(() =>
       resolvedSlot ? 'loading' : 'unfilled'
     );
+    const [crazyBannerReady, setCrazyBannerReady] = useState(false);
 
     useEffect(() => {
       if (typeof window !== 'undefined' && window.AndroidAdMob) {
@@ -86,8 +117,52 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
       };
     }, [webOnly]);
 
+    // Optional Monetag web tag loader (works on github.io when VITE_MONETAG_ZONE_ID or VITE_MONETAG_SCRIPT_SRC is set)
     useEffect(() => {
-      if (!isWebSession || !resolvedSlot) {
+      if (!isWebSession || variant !== 'right-rail') return;
+      if (portal !== 'standalone') return;
+      if (!MONETAG_ZONE_ID && !MONETAG_SCRIPT_SRC) return;
+      if (typeof document === 'undefined' || document.getElementById(MONETAG_SCRIPT_ID)) return;
+
+      const script = document.createElement('script');
+      script.id = MONETAG_SCRIPT_ID;
+      script.async = true;
+      script.setAttribute('data-cfasync', 'false');
+      if (MONETAG_SCRIPT_SRC && MONETAG_SCRIPT_SRC.startsWith('https://')) {
+        script.src = MONETAG_SCRIPT_SRC;
+      } else if (MONETAG_ZONE_ID) {
+        const safeZone = sanitizeAdKey(MONETAG_ZONE_ID);
+        if (!safeZone) return;
+        script.src = 'https://alwingulla.com/88/tag.min.js';
+        script.setAttribute('data-zone', safeZone);
+      } else {
+        return;
+      }
+      document.head.appendChild(script);
+    }, [isWebSession, portal, variant]);
+
+    // CrazyGames native portal side banner
+    useEffect(() => {
+      if (!isWebSession || variant !== 'right-rail' || portal !== 'crazygames') return;
+      let active = true;
+      void requestCrazyGamesSideBanner(crazyBannerContainerId).then((ok) => {
+        if (active) setCrazyBannerReady(ok);
+      });
+      return () => {
+        active = false;
+        clearCrazyGamesSideBanner(crazyBannerContainerId);
+      };
+    }, [isWebSession, portal, variant]);
+
+    // Google AdSense fallback (only when neither CrazyGames nor Adsterra banner is active)
+    const shouldUseAdSense =
+      isWebSession &&
+      portal === 'standalone' &&
+      !safeAdsterraKey &&
+      Boolean(resolvedSlot);
+
+    useEffect(() => {
+      if (!shouldUseAdSense) {
         setAdStatus('unfilled');
         return;
       }
@@ -141,15 +216,83 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
         if (retryTimer !== null) window.clearTimeout(retryTimer);
         if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
       };
-    }, [isWebSession, placementId, resolvedSlot, variant]);
+    }, [shouldUseAdSense, placementId, resolvedSlot, variant]);
 
-    if (!isWebSession || !resolvedSlot) {
+    const adsterraDoc = useMemo(
+      () => (safeAdsterraKey ? buildAdsterraIframeHtml(safeAdsterraKey, safeAdsterraHost) : ''),
+      [safeAdsterraKey, safeAdsterraHost]
+    );
+
+    if (!isWebSession) {
+      return null;
+    }
+
+    // Mode 1: CrazyGames Side Banner (auto-active on CrazyGames portal)
+    if (variant === 'right-rail' && portal === 'crazygames') {
+      return (
+        <aside
+          aria-label="Advertisement"
+          aria-hidden={!crazyBannerReady}
+          data-ad-placement={`${placementId}-crazygames`}
+          className={`landscape-ad-rail shrink-0 h-full bg-[#070E1C] flex flex-col items-center justify-center select-none transition-all duration-300 ${
+            crazyBannerReady
+              ? 'w-[126px] px-[3px] py-1 border-l border-[#1B2D52] opacity-100'
+              : 'w-0 px-0 py-0 border-0 opacity-0 pointer-events-none overflow-hidden'
+          }`}
+        >
+          <span className="text-[8px] font-mono uppercase tracking-[0.14em] text-slate-500 mb-0.5 leading-none">
+            Ad
+          </span>
+          <div
+            id={crazyBannerContainerId}
+            className="w-[120px] h-[240px] max-h-[calc(100%-14px)] overflow-hidden rounded border border-[#1B2D52]/70 bg-[#0B152A]/90 flex items-center justify-center"
+          />
+        </aside>
+      );
+    }
+
+    // Mode 2: Adsterra Compact Right-Rail Banner (works directly on github.io with 0 € cost)
+    if (variant === 'right-rail' && safeAdsterraKey) {
+      return (
+        <aside
+          aria-label="Advertisement"
+          data-ad-placement={`${placementId}-adsterra`}
+          className="landscape-ad-rail w-[122px] shrink-0 h-full px-[1px] py-1 border-l border-[#1B2D52] bg-[#070E1C] flex flex-col items-center justify-center select-none"
+        >
+          <span className="text-[8px] font-mono uppercase tracking-[0.14em] text-slate-500 mb-0.5 leading-none">
+            Ad
+          </span>
+          <div className="relative w-[120px] h-[225px] max-h-[calc(100%-14px)] rounded border border-[#1B2D52]/70 bg-[#0B152A]/90 overflow-hidden">
+            <iframe
+              title="Sponsored Display"
+              srcDoc={adsterraDoc}
+              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+              scrolling="no"
+              frameBorder={0}
+              width={160}
+              height={300}
+              style={{
+                width: '160px',
+                height: '300px',
+                border: 0,
+                transform: 'scale(0.75)',
+                transformOrigin: 'top left',
+                display: 'block',
+              }}
+            />
+          </div>
+        </aside>
+      );
+    }
+
+    if (!shouldUseAdSense) {
       return null;
     }
 
     const adFilled = adStatus === 'filled';
     const adCollapsed = adStatus === 'unfilled';
 
+    // Mode 3: Google AdSense Compact Right-Rail (auto-collapses to 0px if unfilled)
     if (variant === 'right-rail') {
       return (
         <aside
@@ -183,10 +326,6 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = React.memo(
           </div>
         </aside>
       );
-    }
-
-    if (!resolvedSlot) {
-      return null;
     }
 
     return (

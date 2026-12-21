@@ -5,17 +5,14 @@ import {
   Loader2,
   Lock,
   ShieldCheck,
-  Smartphone,
   X,
 } from 'lucide-react';
 import { ALL_STORE_PACKS } from '../data/liveOpsCatalog';
 import {
   BillingCheckoutResult,
   fetchPayPalConfig,
-  isGooglePlayDigitalGoodsAvailable,
   PayPalPublicConfig,
   PlayProductSku,
-  purchaseCashPack,
 } from '../services/playBilling';
 import { PayPalCheckoutButton } from './PayPalCheckoutButton';
 import { formatMoney } from '../data/assets';
@@ -39,8 +36,6 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
 }) => {
   const [paypalConfig, setPaypalConfig] = useState<PayPalPublicConfig | null>(null);
   const [loadingConfig, setLoadingConfig] = useState(false);
-  const [googlePlayBusy, setGooglePlayBusy] = useState(false);
-  const [playBillingReady] = useState(() => isGooglePlayDigitalGoodsAvailable());
   const [inlineError, setInlineError] = useState<string>('');
 
   const pack = packId ? ALL_STORE_PACKS.find((p) => p.id === packId) ?? null : null;
@@ -65,40 +60,15 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
   useEffect(() => {
     if (!packId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !googlePlayBusy) {
+      if (e.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [packId, googlePlayBusy, onClose]);
+  }, [packId, onClose]);
 
   if (!packId || !pack) return null;
-
-  const handleGooglePlayCheckout = async () => {
-    setGooglePlayBusy(true);
-    setInlineError('');
-    try {
-      const result = await purchaseCashPack(pack.id);
-      if (result.cancelled) {
-        onCancelled('Google Play');
-        return;
-      }
-      if (!result.ok) {
-        setInlineError(result.message);
-        onFailed(result.message);
-        return;
-      }
-      onCompleted(pack.id, result);
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete purchase.';
-      setInlineError(msg);
-      onFailed(msg);
-    } finally {
-      setGooglePlayBusy(false);
-    }
-  };
 
   return (
     <div
@@ -106,7 +76,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
       aria-modal="true"
       aria-labelledby="payment-checkout-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !googlePlayBusy) {
+        if (e.target === e.currentTarget) {
           onClose();
         }
       }}
@@ -133,10 +103,9 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
           </div>
           <button
             type="button"
-            disabled={googlePlayBusy}
             onClick={onClose}
             aria-label="Close checkout"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors shrink-0 disabled:opacity-40"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#1B2D52] transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -187,7 +156,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
             </div>
           )}
 
-          {/* Option 1: Official PayPal Checkout (PayPal + Debit/Credit Card) */}
+          {/* Official PayPal Checkout (PayPal + Debit/Credit Card) */}
           <div className="rounded-xl border border-[#0088FF]/45 bg-[#0D1A33] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -211,19 +180,22 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
             ) : paypalConfig?.configured ? (
               <div className="space-y-2">
                 <p className="text-[11px] text-slate-300">
-                  Pay securely via official PayPal Checkout (PayPal balance or card). Verified on
-                  our server before crediting your club.
+                  Pay securely via official PayPal Checkout (PayPal balance or Debit/Credit Card).
                 </p>
                 <PayPalCheckoutButton
                   clientId={paypalConfig.clientId}
                   currency={paypalConfig.currency}
                   productId={pack.id}
+                  mode={paypalConfig.mode}
                   onSuccess={(result) => {
                     onCompleted(pack.id, result);
                     onClose();
                   }}
                   onCancel={() => onCancelled('PayPal')}
-                  onError={(msg) => setInlineError(msg)}
+                  onError={(msg) => {
+                    setInlineError(msg);
+                    onFailed(msg);
+                  }}
                 />
               </div>
             ) : (
@@ -232,54 +204,9 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
                   PayPal Checkout is temporarily unavailable
                 </div>
                 <p className="text-[11px] text-amber-100/90 leading-relaxed">
-                  Please try again shortly or use Google Play Billing below.
+                  Please try again shortly once PayPal Checkout is activated.
                 </p>
               </div>
-            )}
-          </div>
-
-          {/* Option 2: Google Play Billing (Android App Only) */}
-          <div className="rounded-xl border border-[#1B2D52] bg-[#0D1629] p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-emerald-400" />
-                <span className="text-sm font-bold text-white">Google Play Billing</span>
-              </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                {playBillingReady && paypalConfig?.googlePlayBillingLive
-                  ? 'ANDROID LIVE'
-                  : 'ANDROID APP'}
-              </span>
-            </div>
-            {playBillingReady && paypalConfig?.googlePlayBillingLive ? (
-              <>
-                <p className="text-[11px] text-slate-400">
-                  Complete your purchase through your Google Play account with server-side receipt verification.
-                </p>
-                <button
-                  type="button"
-                  disabled={googlePlayBusy}
-                  onClick={handleGooglePlayCheckout}
-                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FF2800] to-[#FF5733] hover:brightness-110 disabled:opacity-60 text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 transition-all"
-                >
-                  {googlePlayBusy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Smartphone className="w-4 h-4" />
-                  )}
-                  <span>
-                    {googlePlayBusy
-                      ? 'Verifying Purchase...'
-                      : `Pay ${pack.priceEur} with Google Play`}
-                  </span>
-                </button>
-              </>
-            ) : (
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                {playBillingReady
-                  ? 'Google Play receipt verification is being finalized. Please use PayPal or Debit/Credit Card above.'
-                  : 'Google Play Billing is available inside the installed Android Google Play app. On web, please use PayPal or Debit/Credit Card above.'}
-              </p>
             )}
           </div>
 
@@ -300,7 +227,6 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
               </p>
               <button
                 type="button"
-                disabled={googlePlayBusy}
                 onClick={() => {
                   onCompleted(pack.id, {
                     ok: true,
@@ -315,7 +241,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
                   });
                   onClose();
                 }}
-                className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Grant Free for Admin Testing (€0)</span>
@@ -326,7 +252,7 @@ export const PaymentCheckoutModal: React.FC<PaymentCheckoutModalProps> = ({
           {/* Security Footer */}
           <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400 pt-1">
             <Lock className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-            <span>Prices &amp; receipts are verified server-side before rewards are credited.</span>
+            <span>Payments are processed securely via PayPal before rewards are credited.</span>
           </div>
         </div>
       </div>

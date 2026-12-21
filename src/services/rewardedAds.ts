@@ -2,8 +2,20 @@ import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getLocalDateKey } from '../data/liveOpsCatalog';
 import { musicEngine } from '../utils/musicEngine';
+import {
+  detectActiveWebPortal,
+  initWebGamePortals,
+  requestCrazyGamesRewardedAd,
+  requestGameDistributionRewardedAd,
+} from './webGamePortals';
 
-export type RewardedAdProvider = 'admob_twa' | 'google_h5_ads' | 'sponsor_preview';
+export type RewardedAdProvider =
+  | 'crazygames_sdk'
+  | 'gamedistribution_sdk'
+  | 'applixir_web'
+  | 'admob_twa'
+  | 'google_h5_ads'
+  | 'sponsor_preview';
 
 interface AndroidAdMobBridge {
   showRewardedAd: (unitId: string, callbackName: string) => void;
@@ -26,6 +38,28 @@ export const GOOGLE_ADSENSE_CLIENT_ID =
   'ca-pub-6347791058416680';
 export const GOOGLE_ADSENSE_BANNER_SLOT =
   (import.meta.env.VITE_GOOGLE_ADSENSE_BANNER_SLOT as string | undefined) || '5209922932';
+export const ADSTERRA_BANNER_KEY = (
+  (import.meta.env.VITE_ADSTERRA_BANNER_KEY as string | undefined) || ''
+).trim();
+export const ADSTERRA_BANNER_HOST = (
+  (import.meta.env.VITE_ADSTERRA_BANNER_HOST as string | undefined) ||
+  'www.highperformanceformat.com'
+).trim();
+export const MONETAG_ZONE_ID = (
+  (import.meta.env.VITE_MONETAG_ZONE_ID as string | undefined) || ''
+).trim();
+export const MONETAG_SCRIPT_SRC = (
+  (import.meta.env.VITE_MONETAG_SCRIPT_SRC as string | undefined) || ''
+).trim();
+export const APPLIXIR_ZONE_ID = (
+  (import.meta.env.VITE_APPLIXIR_ZONE_ID as string | undefined) || ''
+).trim();
+export const APPLIXIR_GAME_ID = (
+  (import.meta.env.VITE_APPLIXIR_GAME_ID as string | undefined) || ''
+).trim();
+export const APPLIXIR_DEV_ID = (
+  (import.meta.env.VITE_APPLIXIR_DEV_ID as string | undefined) || ''
+).trim();
 
 interface H5AdConfigOptions {
   preloadAdBreaks?: 'on' | 'auto';
@@ -40,6 +74,13 @@ declare global {
     adConfig?: (opts: H5AdConfigOptions) => void;
     adsbygoogle?: unknown[] & { loaded?: boolean };
     __clubLegacyAdCallback?: (completed: boolean) => void;
+    invokeApplixirVideoUnit?: (options: {
+      zoneId: number;
+      devId?: number;
+      gameId?: number;
+      dMode?: number;
+      adStatusCb?: (status: string) => void;
+    }) => void;
   }
 }
 
@@ -49,6 +90,7 @@ let h5AdsReady = false;
 export function initRewardedAds(): void {
   if (typeof window === 'undefined' || h5PreloadInitialized) return;
   h5PreloadInitialized = true;
+  initWebGamePortals();
 
   // Ensure the global adsbygoogle queue & H5 shims always exist
   window.adsbygoogle = window.adsbygoogle || [];
@@ -100,6 +142,10 @@ if (typeof window !== 'undefined') {
 
 export function detectActiveAdProvider(): RewardedAdProvider {
   if (typeof window !== 'undefined') {
+    const portal = detectActiveWebPortal();
+    if (portal === 'crazygames') return 'crazygames_sdk';
+    if (portal === 'gamedistribution') return 'gamedistribution_sdk';
+    if (APPLIXIR_ZONE_ID) return 'applixir_web';
     if (window.AndroidAdMob && typeof window.AndroidAdMob.showRewardedAd === 'function') {
       return 'admob_twa';
     }
@@ -112,13 +158,112 @@ export function detectActiveAdProvider(): RewardedAdProvider {
 
 export function getAdProviderLabel(provider: RewardedAdProvider): string {
   switch (provider) {
+    case 'crazygames_sdk':
+      return 'CrazyGames Rewarded Video';
+    case 'gamedistribution_sdk':
+      return 'GameDistribution Rewarded Video';
+    case 'applixir_web':
+      return 'Web Rewarded Video (AppLixir)';
     case 'admob_twa':
       return 'Google AdMob (Android Live)';
     case 'google_h5_ads':
-      return 'Google H5 Games Ads (Live)';
+      return 'Web Rewarded Video';
     default:
       return 'Sponsor Broadcast Preview';
   }
+}
+
+let applixirLoadPromise: Promise<boolean> | null = null;
+
+function loadApplixirSdk(): Promise<boolean> {
+  if (typeof window === 'undefined' || !APPLIXIR_ZONE_ID) return Promise.resolve(false);
+  if (typeof window.invokeApplixirVideoUnit === 'function') return Promise.resolve(true);
+  if (applixirLoadPromise) return applixirLoadPromise;
+
+  applixirLoadPromise = new Promise((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(false), 8_000);
+    const script = document.createElement('script');
+    script.id = 'club-legacy-applixir-sdk';
+    script.src = 'https://cdn.applixir.com/applixir.sdk3.0m.js';
+    script.async = true;
+    script.onload = () => finish(typeof window.invokeApplixirVideoUnit === 'function');
+    script.onerror = () => finish(false);
+    document.head.appendChild(script);
+  });
+
+  return applixirLoadPromise;
+}
+
+async function tryShowApplixirRewardedAd(): Promise<{ handled: boolean; completed: boolean }> {
+  const zoneId = Number(APPLIXIR_ZONE_ID);
+  if (!Number.isFinite(zoneId) || zoneId <= 0) return { handled: false, completed: false };
+  const ready = await loadApplixirSdk();
+  if (!ready || typeof window.invokeApplixirVideoUnit !== 'function') {
+    return { handled: false, completed: false };
+  }
+
+  // Ensure the AppLixir overlay anchor exists cleanly inside body
+  let container = document.getElementById('applixir_vanishing_div');
+  if (!container && typeof document !== 'undefined') {
+    container = document.createElement('div');
+    container.id = 'applixir_vanishing_div';
+    container.style.display = 'none';
+    const iframe = document.createElement('iframe');
+    iframe.id = 'applixir_parent';
+    iframe.allow = 'autoplay; fullscreen';
+    container.appendChild(iframe);
+    document.body.appendChild(container);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let rewarded = false;
+    const finish = (handled: boolean, completed: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(watchdog);
+      musicEngine.setDucked(false);
+      resolve({ handled, completed });
+    };
+    const watchdog = window.setTimeout(() => finish(false, false), 45_000);
+
+    try {
+      musicEngine.setDucked(true);
+      const devId = Number(APPLIXIR_DEV_ID);
+      const gameId = Number(APPLIXIR_GAME_ID);
+      window.invokeApplixirVideoUnit!({
+        zoneId,
+        ...(Number.isFinite(devId) && devId > 0 ? { devId } : {}),
+        ...(Number.isFinite(gameId) && gameId > 0 ? { gameId } : {}),
+        dMode: 1,
+        adStatusCb: (status: string) => {
+          const normalized = String(status || '').toLowerCase();
+          if (normalized === 'ad-watched' || normalized === 'fb-watched') {
+            rewarded = true;
+          } else if (normalized === 'sys-closing') {
+            finish(true, rewarded);
+          } else if (
+            normalized === 'ad-blocker' ||
+            normalized === 'network-error' ||
+            normalized === 'cors-error' ||
+            normalized === 'no-zoneid' ||
+            normalized === 'ad-interrupted'
+          ) {
+            finish(false, false);
+          }
+        },
+      });
+    } catch {
+      finish(false, false);
+    }
+  });
 }
 
 /**
@@ -136,6 +281,31 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
   }
 
   initRewardedAds();
+
+  // Layer 0A: CrazyGames SDK v3 Rewarded Video
+  const portal = detectActiveWebPortal();
+  if (portal === 'crazygames') {
+    const cg = await requestCrazyGamesRewardedAd();
+    if (cg.handled) {
+      return { handled: true, completed: cg.completed, provider: 'crazygames_sdk' };
+    }
+  }
+
+  // Layer 0B: GameDistribution SDK Rewarded Video
+  if (portal === 'gamedistribution') {
+    const gd = await requestGameDistributionRewardedAd();
+    if (gd.handled) {
+      return { handled: true, completed: gd.completed, provider: 'gamedistribution_sdk' };
+    }
+  }
+
+  // Layer 0C: AppLixir HTML5 Web Rewarded Video (works on standalone github.io)
+  if (portal === 'standalone' && APPLIXIR_ZONE_ID) {
+    const applixir = await tryShowApplixirRewardedAd();
+    if (applixir.handled) {
+      return { handled: true, completed: applixir.completed, provider: 'applixir_web' };
+    }
+  }
 
   // Layer 1: Android TWA native AdMob JS Bridge
   if (window.AndroidAdMob && typeof window.AndroidAdMob.showRewardedAd === 'function') {
@@ -285,11 +455,17 @@ export async function verifyAndLogAdReward(
   const currentUser = auth.currentUser;
   if (allowed && currentUser) {
     const logId = `ad_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const firestoreProvider =
+      provider === 'crazygames_sdk' ||
+      provider === 'gamedistribution_sdk' ||
+      provider === 'applixir_web'
+        ? 'google_h5_ads'
+        : provider;
     try {
       await setDoc(doc(db, 'adRewardLogs', logId), {
         uid: currentUser.uid,
         rewardMode: rewardMode.slice(0, 40),
-        provider,
+        provider: firestoreProvider,
         dateKey,
         createdAt: serverTimestamp(),
       });
