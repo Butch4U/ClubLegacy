@@ -12,6 +12,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { ASSETS } from '../data/assets';
 import {
   auth,
+  authPersistenceReady,
   completePendingRedirectSignIn,
   googleProvider,
   LoginProviderTag,
@@ -78,7 +79,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return 'Popup was blocked by your browser. Please allow popups for this site, open the app directly in a browser tab, or use Email Sign In below.';
     }
     if (code === 'auth/unauthorized-domain') {
-      return 'This domain is not yet listed in Firebase Authorized Domains. Please open the app from the authorized URL or use Guest Mode.';
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Google Sign-In is not enabled on "${host}" yet. Use Email & Password below (works everywhere) or add "${host}" to Firebase Authentication → Authorized domains.`;
     }
     if (code === 'auth/network-request-failed') {
       return 'Network connection error while contacting authentication servers. Please check your internet connection and retry.';
@@ -176,6 +178,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setBusy('email');
     try {
+      await authPersistenceReady;
       onProviderSelected('email');
       if (mode === 'register') {
         const cleanName = managerName.trim() || trimmedEmail.split('@')[0];
