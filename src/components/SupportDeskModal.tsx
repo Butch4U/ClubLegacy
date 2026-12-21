@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   documentId,
   getDocs,
@@ -51,6 +52,22 @@ interface TicketRecord {
   adminNote?: string;
 }
 
+interface SafetyReportRecord {
+  id: string;
+  incidentType: 'user_report' | 'auto_illegal_block' | 'repeat_offense_termination';
+  reporterUid: string;
+  reporterName: string;
+  offenderUid: string;
+  offenderName: string;
+  chatId: string;
+  category: string;
+  details: string;
+  stepsTakenSummary: string;
+  status: 'open' | 'reviewing' | 'resolved';
+  recipientEmail: string;
+  adminNote?: string;
+}
+
 interface SupportDeskModalProps {
   open: boolean;
   account: SyncedUserAccount;
@@ -83,6 +100,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     mailtoUrl: string;
   } | null>(null);
   const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  const [safetyReports, setSafetyReports] = useState<SafetyReportRecord[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [lastTicketDoc, setLastTicketDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [hasMoreTickets, setHasMoreTickets] = useState(false);
@@ -180,10 +198,30 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     [account.uid, account.isAdmin, lastTicketDoc, ticketsIndexed]
   );
 
-  // Fetch tickets on-demand ONLY when the user opens the Tickets tab (zero background reads on default tab)
+  const loadSafetyReports = useCallback(async () => {
+    if (!account.isAdmin || !account.uid || account.uid === 'admin_test_local') return;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'safetyReports'), orderBy('createdAt', 'desc'), limit(20))
+      );
+      setSafetyReports(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SafetyReportRecord, 'id'>),
+        }))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'safetyReports');
+    }
+  }, [account.isAdmin, account.uid]);
+
+  // Fetch tickets (and safety alerts for admin) on-demand ONLY when opening the Inbox tab
   useEffect(() => {
     if (!open || view !== 'tickets' || !account.uid || account.uid === 'admin_test_local') return;
     void loadTicketsPage(false);
+    if (account.isAdmin) {
+      void loadSafetyReports();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, view, account.uid, account.isAdmin]);
 
@@ -244,35 +282,52 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     setEscalationResult(null);
 
     try {
-      const resp = await fetch('/api/support/escalate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          summary: summary.trim(),
-          details: details.trim(),
-          category,
-          userEmail: account.email || 'no-email@clublegacy.app',
-          managerName: account.displayName,
-          clubName: clubName || 'No Club',
-          language: `${language.name} (${langCode})`,
-          aiDiagnosis,
-        }),
-      });
-      const data = await resp.json();
-      const deliveryStatus: 'emailed' | 'mailto_ready' | 'logged' =
-        data.deliveryStatus === 'emailed' ? 'emailed' : 'mailto_ready';
+      const cleanSummary = summary.trim();
+      const cleanDetails = details.trim();
+      let deliveryStatus: 'emailed' | 'mailto_ready' | 'logged' = 'logged';
+      let mailtoUrl = `mailto:${DEVELOPER_EMAIL}?subject=${encodeURIComponent(
+        `[Club Legacy Support] ${cleanSummary}`
+      )}&body=${encodeURIComponent(cleanDetails)}`;
 
-      // Save persistently to Firestore supportTickets when authenticated (shared with devilz4thewin@gmail.com admin inbox!)
+      // Try optional backend SMTP relay when server is present; never block Firestore save on static hosts (GitHub Pages)
+      try {
+        const resp = await fetch('/api/support/escalate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            summary: cleanSummary,
+            details: cleanDetails,
+            category,
+            userEmail: account.email || 'no-email@clublegacy.app',
+            managerName: account.displayName,
+            clubName: clubName || 'No Club',
+            language: `${language.name} (${langCode})`,
+            aiDiagnosis,
+          }),
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (resp.ok && contentType.includes('application/json')) {
+          const data = await resp.json();
+          deliveryStatus = data.deliveryStatus === 'emailed' ? 'emailed' : 'mailto_ready';
+          if (typeof data.mailtoUrl === 'string' && data.mailtoUrl.startsWith('mailto:')) {
+            mailtoUrl = data.mailtoUrl;
+          }
+        }
+      } catch {
+        // Static hosting (GitHub Pages / web game portals): fall back directly to Firestore Developer Inbox
+      }
+
+      // Save persistently to Firestore supportTickets when authenticated (shared with Developer Inbox!)
       if (account.uid !== 'admin_test_local') {
         await addDoc(collection(db, 'supportTickets'), {
           userId: account.uid,
           userEmail: (account.email || 'no-email@clublegacy.app').slice(0, 190),
-          managerName: account.displayName.slice(0, 75),
+          managerName: (account.displayName || 'Manager').slice(0, 75),
           clubName: (clubName || 'No Club').slice(0, 75),
           language: `${language.name} (${langCode})`.slice(0, 38),
           category,
-          summary: summary.trim().slice(0, 195),
-          details: details.trim().slice(0, 2900),
+          summary: cleanSummary.slice(0, 195),
+          details: cleanDetails.slice(0, 2900),
           aiDiagnosis: aiDiagnosis.slice(0, 1400),
           recipientEmail: DEVELOPER_EMAIL,
           deliveryStatus,
@@ -284,10 +339,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
 
       setEscalationResult({
         deliveryStatus,
-        mailtoUrl:
-          typeof data.mailtoUrl === 'string'
-            ? data.mailtoUrl
-            : `mailto:${DEVELOPER_EMAIL}?subject=${encodeURIComponent(summary.trim())}`,
+        mailtoUrl,
       });
       setSummary('');
       setDetails('');
@@ -310,6 +362,41 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `supportTickets/${ticketId}`);
+    }
+  };
+
+  const handleAdminDeleteTicket = async (ticketId: string) => {
+    try {
+      await deleteDoc(doc(db, 'supportTickets', ticketId));
+      setTickets((prev) => prev.filter((tk) => tk.id !== ticketId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `supportTickets/${ticketId}`);
+    }
+  };
+
+  const handleSafetyStatusChange = async (
+    reportId: string,
+    nextStatus: 'reviewing' | 'resolved'
+  ) => {
+    try {
+      await updateDoc(doc(db, 'safetyReports', reportId), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      setSafetyReports((prev) =>
+        prev.map((r) => (r.id === reportId ? { ...r, status: nextStatus } : r))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `safetyReports/${reportId}`);
+    }
+  };
+
+  const handleAdminDeleteSafetyReport = async (reportId: string) => {
+    try {
+      await deleteDoc(doc(db, 'safetyReports', reportId));
+      setSafetyReports((prev) => prev.filter((r) => r.id !== reportId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `safetyReports/${reportId}`);
     }
   };
 
@@ -397,7 +484,9 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
           >
             <Inbox className="w-3.5 h-3.5" />
             <span>
-              {account.isAdmin ? `Developer Inbox (${tickets.length})` : `My Reports (${tickets.length})`}
+              {account.isAdmin
+                ? `Developer Inbox (${tickets.length + safetyReports.length})`
+                : `My Reports (${tickets.length})`}
             </span>
           </button>
         </div>
@@ -628,8 +717,8 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
                       <p className="text-[11px] text-emerald-400/90">Support: {tk.aiDiagnosis}</p>
                     )}
 
-                    {account.isAdmin && tk.status !== 'resolved' && (
-                      <div className="pt-1.5 flex items-center gap-2">
+                    {account.isAdmin && (
+                      <div className="pt-1.5 flex items-center gap-2 flex-wrap">
                         {tk.status === 'open' && (
                           <button
                             type="button"
@@ -639,12 +728,21 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
                             Mark Reviewing
                           </button>
                         )}
+                        {tk.status !== 'resolved' && (
+                          <button
+                            type="button"
+                            onClick={() => handleAdminStatusChange(tk.id, 'resolved')}
+                            className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
+                          >
+                            Mark Resolved
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleAdminStatusChange(tk.id, 'resolved')}
-                          className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
+                          onClick={() => handleAdminDeleteTicket(tk.id)}
+                          className="px-2.5 py-1 rounded bg-rose-500/15 text-rose-300 text-[11px] font-semibold hover:bg-rose-500/25"
                         >
-                          Mark Resolved
+                          Delete
                         </button>
                       </div>
                     )}
@@ -663,6 +761,78 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
                   </div>
                 )}
               </>
+            )}
+
+            {account.isAdmin && (
+              <div className="pt-4 mt-4 border-t border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-rose-400 font-bold">
+                    Safety & Chat Violation Reports ({safetyReports.length})
+                  </span>
+                </div>
+                {safetyReports.length === 0 ? (
+                  <div className="text-center py-4 text-xs text-slate-500">
+                    No safety alerts logged.
+                  </div>
+                ) : (
+                  safetyReports.map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="rounded-xl border border-rose-500/25 bg-[#131B24] p-3.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-rose-200">
+                          [{rep.incidentType}] {rep.category} — {rep.offenderName}
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase ${
+                            rep.status === 'resolved'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : rep.status === 'reviewing'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                          }`}
+                        >
+                          {rep.status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        Reporter: {rep.reporterName} · Offender UID: {rep.offenderUid}
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
+                        {rep.details}
+                      </p>
+                      <div className="pt-1.5 flex items-center gap-2 flex-wrap">
+                        {rep.status === 'open' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSafetyStatusChange(rep.id, 'reviewing')}
+                            className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold hover:bg-sky-500/30"
+                          >
+                            Mark Reviewing
+                          </button>
+                        )}
+                        {rep.status !== 'resolved' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSafetyStatusChange(rep.id, 'resolved')}
+                            className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/30"
+                          >
+                            Mark Resolved
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleAdminDeleteSafetyReport(rep.id)}
+                          className="px-2.5 py-1 rounded bg-rose-500/15 text-rose-300 text-[11px] font-semibold hover:bg-rose-500/25"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             )}
           </div>
         )}

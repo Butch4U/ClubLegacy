@@ -1263,10 +1263,11 @@ app.post('/api/support/escalate', supportEscalateLimiter, async (req, res) => {
 
     let deliveryStatus: 'emailed' | 'mailto_ready' = 'mailto_ready';
 
-    const smtpHost = process.env.SMTP_HOST;
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
+    const smtpPort = Number((process.env.SMTP_PORT || '587').trim()) || 587;
+    const smtpUser = (process.env.SMTP_USER || '').trim();
+    const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+    const smtpFrom = (process.env.SMTP_FROM || '').trim() || smtpUser;
 
     if (smtpHost && smtpUser && smtpPass) {
       try {
@@ -1277,7 +1278,7 @@ app.post('/api/support/escalate', supportEscalateLimiter, async (req, res) => {
           auth: { user: smtpUser, pass: smtpPass },
         });
         await transporter.sendMail({
-          from: process.env.SMTP_FROM || smtpUser,
+          from: smtpFrom,
           to: SUPPORT_RECIPIENT_EMAIL,
           replyTo: isValidReplyEmail ? userEmail : undefined,
           subject: emailSubject,
@@ -1400,10 +1401,11 @@ app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
       .join('\n');
 
     let deliveryStatus: 'emailed' | 'logged' = 'logged';
-    const smtpHost = process.env.SMTP_HOST;
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
+    const smtpPort = Number((process.env.SMTP_PORT || '587').trim()) || 587;
+    const smtpUser = (process.env.SMTP_USER || '').trim();
+    const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+    const smtpFrom = (process.env.SMTP_FROM || '').trim() || smtpUser;
 
     if (smtpHost && smtpUser && smtpPass) {
       try {
@@ -1414,7 +1416,7 @@ app.post('/api/safety/report', safetyReportLimiter, async (req, res) => {
           auth: { user: smtpUser, pass: smtpPass },
         });
         await transporter.sendMail({
-          from: process.env.SMTP_FROM || smtpUser,
+          from: smtpFrom,
           to: SUPPORT_RECIPIENT_EMAIL,
           subject: emailSubject,
           text: emailBody,

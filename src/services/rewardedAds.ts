@@ -51,15 +51,30 @@ export const MONETAG_ZONE_ID = (
 export const MONETAG_SCRIPT_SRC = (
   (import.meta.env.VITE_MONETAG_SCRIPT_SRC as string | undefined) || ''
 ).trim();
-export const APPLIXIR_ZONE_ID = (
-  (import.meta.env.VITE_APPLIXIR_ZONE_ID as string | undefined) || ''
+export const APPLIXIR_API_KEY = (
+  (import.meta.env.VITE_APPLIXIR_API_KEY as string | undefined) ||
+  '5a4db0c5-0000-4000-8000-5a4db0c50001'
 ).trim();
-export const APPLIXIR_GAME_ID = (
-  (import.meta.env.VITE_APPLIXIR_GAME_ID as string | undefined) || ''
-).trim();
-export const APPLIXIR_DEV_ID = (
-  (import.meta.env.VITE_APPLIXIR_DEV_ID as string | undefined) || ''
-).trim();
+
+const APPLIXIR_SDK_URL = 'https://cdn.applixir.com/applixir.app.v6.1.0.js';
+const APPLIXIR_CONTAINER_ID = 'applixir-ad-container';
+
+interface AppLixirV6Status {
+  type?: string;
+  data?: unknown;
+}
+
+interface AppLixirV6Error {
+  getError?: () => { data?: unknown; message?: string };
+  message?: string;
+}
+
+interface AppLixirV6Options {
+  apiKey: string;
+  injectionElementId: string;
+  adStatusCallbackFn?: (status: AppLixirV6Status) => void;
+  adErrorCallbackFn?: (error: AppLixirV6Error) => void;
+}
 
 interface H5AdConfigOptions {
   preloadAdBreaks?: 'on' | 'auto';
@@ -74,13 +89,7 @@ declare global {
     adConfig?: (opts: H5AdConfigOptions) => void;
     adsbygoogle?: unknown[] & { loaded?: boolean };
     __clubLegacyAdCallback?: (completed: boolean) => void;
-    invokeApplixirVideoUnit?: (options: {
-      zoneId: number;
-      devId?: number;
-      gameId?: number;
-      dMode?: number;
-      adStatusCb?: (status: string) => void;
-    }) => void;
+    initializeAndOpenPlayer?: (options: AppLixirV6Options) => void;
   }
 }
 
@@ -145,7 +154,7 @@ export function detectActiveAdProvider(): RewardedAdProvider {
     const portal = detectActiveWebPortal();
     if (portal === 'crazygames') return 'crazygames_sdk';
     if (portal === 'gamedistribution') return 'gamedistribution_sdk';
-    if (APPLIXIR_ZONE_ID) return 'applixir_web';
+    if (APPLIXIR_API_KEY) return 'applixir_web';
     if (window.AndroidAdMob && typeof window.AndroidAdMob.showRewardedAd === 'function') {
       return 'admob_twa';
     }
@@ -176,24 +185,45 @@ export function getAdProviderLabel(provider: RewardedAdProvider): string {
 let applixirLoadPromise: Promise<boolean> | null = null;
 
 function loadApplixirSdk(): Promise<boolean> {
-  if (typeof window === 'undefined' || !APPLIXIR_ZONE_ID) return Promise.resolve(false);
-  if (typeof window.invokeApplixirVideoUnit === 'function') return Promise.resolve(true);
+  if (typeof window === 'undefined' || !APPLIXIR_API_KEY) return Promise.resolve(false);
+  if (typeof window.initializeAndOpenPlayer === 'function') return Promise.resolve(true);
   if (applixirLoadPromise) return applixirLoadPromise;
 
   applixirLoadPromise = new Promise((resolve) => {
     let done = false;
+    let pollId: number | null = null;
     const finish = (ok: boolean) => {
       if (done) return;
       done = true;
       window.clearTimeout(timer);
+      if (pollId !== null) window.clearInterval(pollId);
+      if (!ok) applixirLoadPromise = null;
       resolve(ok);
     };
     const timer = window.setTimeout(() => finish(false), 8_000);
+
+    // Check if the static <script> tag from index.html is already loading
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      `script[src="${APPLIXIR_SDK_URL}"]`
+    );
+    if (existingScript) {
+      pollId = window.setInterval(() => {
+        if (typeof window.initializeAndOpenPlayer === 'function') {
+          finish(true);
+        }
+      }, 100);
+      existingScript.addEventListener('load', () =>
+        finish(typeof window.initializeAndOpenPlayer === 'function')
+      );
+      existingScript.addEventListener('error', () => finish(false));
+      return;
+    }
+
     const script = document.createElement('script');
     script.id = 'club-legacy-applixir-sdk';
-    script.src = 'https://cdn.applixir.com/applixir.sdk3.0m.js';
+    script.src = APPLIXIR_SDK_URL;
     script.async = true;
-    script.onload = () => finish(typeof window.invokeApplixirVideoUnit === 'function');
+    script.onload = () => finish(typeof window.initializeAndOpenPlayer === 'function');
     script.onerror = () => finish(false);
     document.head.appendChild(script);
   });
@@ -201,67 +231,125 @@ function loadApplixirSdk(): Promise<boolean> {
   return applixirLoadPromise;
 }
 
+function ensureApplixirContainer(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  let container = document.getElementById(APPLIXIR_CONTAINER_ID);
+  if (!container) {
+    container = document.createElement('div');
+    container.id = APPLIXIR_CONTAINER_ID;
+    container.style.position = 'relative';
+    container.style.zIndex = '9999';
+    document.body.appendChild(container);
+  }
+  return container;
+}
+
 async function tryShowApplixirRewardedAd(): Promise<{ handled: boolean; completed: boolean }> {
-  const zoneId = Number(APPLIXIR_ZONE_ID);
-  if (!Number.isFinite(zoneId) || zoneId <= 0) return { handled: false, completed: false };
+  if (!APPLIXIR_API_KEY) return { handled: false, completed: false };
   const ready = await loadApplixirSdk();
-  if (!ready || typeof window.invokeApplixirVideoUnit !== 'function') {
+  if (!ready || typeof window.initializeAndOpenPlayer !== 'function') {
     return { handled: false, completed: false };
   }
 
-  // Ensure the AppLixir overlay anchor exists cleanly inside body
-  let container = document.getElementById('applixir_vanishing_div');
-  if (!container && typeof document !== 'undefined') {
-    container = document.createElement('div');
-    container.id = 'applixir_vanishing_div';
-    container.style.display = 'none';
-    const iframe = document.createElement('iframe');
-    iframe.id = 'applixir_parent';
-    iframe.allow = 'autoplay; fullscreen';
-    container.appendChild(iframe);
-    document.body.appendChild(container);
-  }
+  const container = ensureApplixirContainer();
+  if (!container) return { handled: false, completed: false };
+  // Clear any leftover nodes from a previous ad session before opening a fresh player
+  container.innerHTML = '';
 
   return new Promise((resolve) => {
     let settled = false;
+    let adStarted = false;
     let rewarded = false;
-    const finish = (handled: boolean, completed: boolean) => {
+    let startupTimer: number | null = null;
+    let playbackWatchdog: number | null = null;
+
+    const finish = (handled: boolean, completed: boolean, clearDom = false) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(watchdog);
+      if (startupTimer !== null) window.clearTimeout(startupTimer);
+      if (playbackWatchdog !== null) window.clearTimeout(playbackWatchdog);
+      if (clearDom && container) {
+        container.innerHTML = '';
+      }
       musicEngine.setDucked(false);
       resolve({ handled, completed });
     };
-    const watchdog = window.setTimeout(() => finish(false, false), 45_000);
+
+    // If AppLixir doesn't begin playback within 10s (blocked / no-fill), fall back smoothly
+    startupTimer = window.setTimeout(() => finish(false, false, true), 10_000);
 
     try {
       musicEngine.setDucked(true);
-      const devId = Number(APPLIXIR_DEV_ID);
-      const gameId = Number(APPLIXIR_GAME_ID);
-      window.invokeApplixirVideoUnit!({
-        zoneId,
-        ...(Number.isFinite(devId) && devId > 0 ? { devId } : {}),
-        ...(Number.isFinite(gameId) && gameId > 0 ? { gameId } : {}),
-        dMode: 1,
-        adStatusCb: (status: string) => {
-          const normalized = String(status || '').toLowerCase();
-          if (normalized === 'ad-watched' || normalized === 'fb-watched') {
-            rewarded = true;
-          } else if (normalized === 'sys-closing') {
-            finish(true, rewarded);
-          } else if (
-            normalized === 'ad-blocker' ||
-            normalized === 'network-error' ||
-            normalized === 'cors-error' ||
-            normalized === 'no-zoneid' ||
-            normalized === 'ad-interrupted'
+      window.initializeAndOpenPlayer!({
+        apiKey: APPLIXIR_API_KEY,
+        injectionElementId: APPLIXIR_CONTAINER_ID,
+        adStatusCallbackFn: (status) => {
+          const type = String(status?.type || '').toLowerCase();
+
+          if (
+            type === 'loaded' ||
+            type === 'started' ||
+            type === 'start' ||
+            type === 'ad-started' ||
+            type === 'impression' ||
+            type === 'firstquartile' ||
+            type === 'midpoint' ||
+            type === 'thirdquartile'
           ) {
-            finish(false, false);
+            if (!adStarted) {
+              adStarted = true;
+              if (startupTimer !== null) {
+                window.clearTimeout(startupTimer);
+                startupTimer = null;
+              }
+              playbackWatchdog = window.setTimeout(
+                () => finish(adStarted, rewarded, true),
+                90_000
+              );
+            }
+            return;
           }
+
+          if (type === 'complete' || type === 'ad-watched' || type === 'rewarded') {
+            rewarded = true;
+            finish(true, true, false);
+            return;
+          }
+
+          if (type === 'skipped' || type === 'ad-interrupted' || type === 'user-close') {
+            finish(true, rewarded, false);
+            return;
+          }
+
+          if (
+            type === 'alladscompleted' ||
+            type === 'closed' ||
+            type === 'close' ||
+            type === 'ad-closed' ||
+            type === 'sys-closing'
+          ) {
+            if (rewarded) {
+              finish(true, true, false);
+            } else if (adStarted) {
+              finish(true, false, false);
+            } else {
+              finish(false, false, true);
+            }
+          }
+        },
+        adErrorCallbackFn: (error) => {
+          try {
+            const details =
+              typeof error?.getError === 'function' ? error.getError()?.data : error?.message;
+            console.warn('AppLixir ad notice:', details ?? error);
+          } catch {
+            // Safe fallback
+          }
+          finish(false, false, true);
         },
       });
     } catch {
-      finish(false, false);
+      finish(false, false, true);
     }
   });
 }
@@ -299,8 +387,8 @@ export async function tryShowNativeRewardedAd(rewardMode: string): Promise<{
     }
   }
 
-  // Layer 0C: AppLixir HTML5 Web Rewarded Video (works on standalone github.io)
-  if (portal === 'standalone' && APPLIXIR_ZONE_ID) {
+  // Layer 0C: AppLixir v6.1.0 HTML5 Web Rewarded Video (works on standalone github.io)
+  if (portal === 'standalone' && APPLIXIR_API_KEY) {
     const applixir = await tryShowApplixirRewardedAd();
     if (applixir.handled) {
       return { handled: true, completed: applixir.completed, provider: 'applixir_web' };
